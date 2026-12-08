@@ -351,7 +351,7 @@
 
   <script>
     let sonDurum = null;
-    let sonBildirimId = 0;
+    let sonBildirimId = null;
     let pwaPrompt = null;
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -375,6 +375,11 @@
     window.addEventListener("DOMContentLoaded", () => {
       if (!isStandalone) {
         document.getElementById("pwaInstallBtn").style.display = "inline-flex";
+      }
+      if ("Notification" in window && Notification.permission === "default") {
+        document.addEventListener("click", () => {
+          if (Notification.permission === "default") Notification.requestPermission().catch(() => {});
+        }, { once: true });
       }
       document.getElementById("wCloud").value = window.location.origin;
       durumGuncelle();
@@ -476,11 +481,18 @@
         document.getElementById("homeHum").textContent = j.nem !== null ? j.nem : "-";
         document.getElementById("homePres").textContent = j.basinc !== null ? Math.round(j.basinc) : "-";
 
-        if (j.sonBildirimId && j.sonBildirimId > sonBildirimId) {
-          if (sonBildirimId !== 0 && j.bildirimler && j.bildirimler.length > 0) {
-            ustBildirim(j.bildirimler[0].baslik, j.bildirimler[0].mesaj, "🐱", false);
+        const gelenBildirimId = Number(j.sonBildirimId || 0);
+        if (sonBildirimId === null) {
+          sonBildirimId = gelenBildirimId;
+        } else if (gelenBildirimId > sonBildirimId) {
+          if (j.bildirimler && j.bildirimler.length > 0) {
+            const sonB = j.bildirimler[0];
+            ustBildirim(sonB.baslik, sonB.mesaj, "🐱", false);
+            if ("Notification" in window && Notification.permission === "granted") {
+              try { new Notification(sonB.baslik, { body: sonB.mesaj, icon: "/icon-192.png" }); } catch (e) {}
+            }
           }
-          sonBildirimId = j.sonBildirimId;
+          sonBildirimId = gelenBildirimId;
         }
         if (j.bildirimler && j.bildirimler.length > 0) {
           document.getElementById("notifContainer").innerHTML = j.bildirimler.slice(0, 6).map(b => `

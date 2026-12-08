@@ -40,7 +40,7 @@ os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(TMP_DIR, exist_ok=True)
 
 CIHAZ_ANAHTARI = os.environ.get("CIHAZ_ANAHTARI", "akillikulube2026")
-KEDI_ETIKETLERI = {"cat", "kedi", "cat_eating", "kedi_yiyor", "eating", "pet", "kitty", "kedi-yiyor"}
+KEDI_ETIKETLERI = {"cat", "cats", "kedi", "cat_eating", "kedi_yiyor", "eating", "pet", "kitty", "kedi-yiyor"}
 
 # Hazır hafif YOLOv8n ONNX yedek indirme adresi (Henüz best.onnx yüklenmeden önce de çalışması için)
 HAZIR_ONNX_URL = "https://huggingface.co/SpotLab/YOLOv8Detection/resolve/3005c6751fb19cdeb6b10c066185908faf66a097/yolov8n.onnx"
@@ -292,9 +292,12 @@ durum = BulutDurum()
 
 def goruntu_clahe(rgb_arr):
     try:
+        # Sadece çok karanlık ortamlarda hafif CLAHE uygula; normal ışıkta eğitim dağılımını koru
+        if float(rgb_arr.mean()) >= 55.0:
+            return rgb_arr
         lab = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2LAB)
         l_ch, a_ch, b_ch = cv2.split(lab)
-        cl = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(l_ch)
+        cl = cv2.createCLAHE(clipLimit=1.8, tileGridSize=(8, 8)).apply(l_ch)
         return cv2.cvtColor(cv2.merge((cl, a_ch, b_ch)), cv2.COLOR_LAB2RGB)
     except Exception:
         return rgb_arr
@@ -316,22 +319,18 @@ def arka_plan_yolo_iscisi():
         try:
             pil_img = Image.open(io.BytesIO(kare)).convert("RGB")
             rgb = goruntu_clahe(np.array(pil_img))
-            kutular = ai.tahmin_et(rgb, conf_esik=esik)
+            tum_kutular = ai.tahmin_et(rgb, conf_esik=esik)
+            kutular = [k for k in tum_kutular if k[6]]
 
-            kedi_bulundu = False
-            en_yuksek = 0.0
-            for (_, _, _, _, conf, _, kedi_mi) in kutular:
-                if kedi_mi and conf > en_yuksek:
-                    kedi_bulundu = True
-                    en_yuksek = conf
+            kedi_bulundu = len(kutular) > 0
+            en_yuksek = max((k[4] for k in kutular), default=0.0)
 
             simdi = time.time()
             bildirim_at = False
             with durum.lock:
-                if kutular:
+                if kedi_bulundu:
                     durum.algilanan_kutular = kutular
                     durum.son_cizilmis_id = -1
-                if kedi_bulundu:
                     onceki = durum.kedi_tespit
                     durum.kedi_tespit = True
                     durum.kedi_guven = en_yuksek
@@ -344,14 +343,14 @@ def arka_plan_yolo_iscisi():
                     if simdi - durum.son_kedi_t > 1.0:
                         durum.kedi_tespit = False
                         durum.kedi_guven = 0.0
-                        if not kutular:
+                        if durum.algilanan_kutular:
                             durum.algilanan_kutular = []
                             durum.son_cizilmis_id = -1
 
             if bildirim_at:
                 durum.bildirim_ekle(
-                    baslik="🐱 Kediniz Yemek Yiyor!",
-                    mesaj=f"Kamerada kediniz algılandı (Doğruluk: %{int(en_yuksek * 100)}). Kaptaki mama: {durum.gram:.1f} g.",
+                    baslik="🐱 Kamerada Kedi Algılandı!",
+                    mesaj=f"Kediniz kamerada tespit edildi (Doğruluk: %{int(en_yuksek * 100)}). Kaptaki mama: {durum.gram:.1f} g.",
                     tip="kedi",
                     guven=en_yuksek,
                 )
@@ -381,17 +380,16 @@ def guncel_jpeg_uret() -> bytes:
         try:
             img = Image.open(io.BytesIO(ham)).convert("RGB")
             d = ImageDraw.Draw(img)
-            for (x1, y1, x2, y2, conf, etiket_adi, kedi_mi) in kutular:
-                renk = (34, 197, 94) if kedi_mi else (56, 189, 248)
-                for k in range(3):
-                    d.rectangle([x1 - k, y1 - k, x2 + k, y2 + k], outline=renk)
-                gosterim = f"{'KEDI' if kedi_mi else etiket_adi.upper()} %{int(conf * 100)}"
-                ey1 = max(0, y1 - 22)
-                kutu_en = max(105, len(gosterim) * 8 + 14)
-                d.rectangle([x1, ey1, x1 + kutu_en, ey1 + 22], fill=renk)
+            yesil = (34, 197, 94)
+            for (x1, y1, x2, y2, conf, _etiket_adi, _kedi_mi) in kutular:
+                d.rectangle([x1, y1, x2, y2], outline=yesil, width=3)
+                gosterim = f"KEDI %{int(conf * 100)}"
+                ey1 = y1 - 22 if y1 >= 22 else y1
+                kutu_en = max(96, len(gosterim) * 8 + 14)
+                d.rectangle([x1, ey1, x1 + kutu_en, ey1 + 22], fill=yesil)
                 d.text((x1 + 6, ey1 + 5), gosterim, fill=(5, 25, 12))
             buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=80)
+            img.save(buf, format="JPEG", quality=82)
             sonuc = buf.getvalue()
             with durum.lock:
                 durum.son_cizilmis_jpeg = sonuc

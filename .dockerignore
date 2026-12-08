@@ -1,0 +1,7 @@
+.git
+__pycache__
+*.pyc
+tmp_veri
+.env
+cats.v1i.yolov8
+simulator-akilli-kulube.html
