@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Kedi Evi" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>Akıllı Kedi Evi v10 — Bulut & Roboflow Kontrol</title>
+  <style>
+    :root {
+      --bg: #0b1120; --card: #151f32; --card-2: #1e293b; --border: #2a3950;
+      --text: #f8fafc; --muted: #94a3b8; --primary: #6366f1;
+      --green: #10b981; --amber: #f59e0b; --red: #ef4444; --cyan: #06b6d4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #172036 0%, #090d16 100%);
+      color: var(--text); min-height: 100vh; display: flex; justify-content: center;
+    }
+    .app-shell {
+      width: 100%; max-width: 460px; min-height: 100vh; background: var(--bg);
+      display: flex; flex-direction: column; padding-bottom: 84px;
+      border-left: 1px solid rgba(255,255,255,0.06); border-right: 1px solid rgba(255,255,255,0.06);
+    }
+    .push-banner {
+      position: fixed; top: 12px; left: 50%; transform: translateX(-50%) translateY(-150%);
+      width: calc(100% - 24px); max-width: 436px;
+      background: linear-gradient(135deg, #065f46 0%, #047857 100%);
+      border: 1px solid #34d399; border-radius: 16px; padding: 13px 15px;
+      display: flex; align-items: center; gap: 12px; z-index: 9999;
+      box-shadow: 0 16px 35px rgba(0,0,0,0.65); transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .push-banner.show { transform: translateX(-50%) translateY(0); }
+    .push-banner.warn { background: linear-gradient(135deg, #7c2d12 0%, #b45309 100%); border-color: #fbbf24; }
+    .push-icon { font-size: 26px; background: rgba(255,255,255,0.15); width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
+    .push-title { font-weight: 700; font-size: 14px; color: #fff; }
+    .push-msg { font-size: 12px; color: #d1fae5; margin-top: 2px; }
+
+    .topbar {
+      padding: 13px 15px; background: rgba(21,31,50,0.92); backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between;
+      position: sticky; top: 0; z-index: 50;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-logo { width: 38px; height: 38px; border-radius: 11px; background: linear-gradient(135deg,#6366f1,#8b5cf6); display: flex; align-items: center; justify-content: center; font-size: 20px; }
+    .brand-title { font-size: 15px; font-weight: 800; }
+    .brand-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block; }
+    .dot.online { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+    .estop-mini { background: rgba(239,68,68,0.18); border: 1px solid var(--red); color: #fca5a5; padding: 6px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; cursor: pointer; }
+    .content { padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+    .tab-page { display: none; flex-direction: column; gap: 14px; }
+    .tab-page.active { display: flex; }
+
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 15px; }
+    .card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .card-title { font-size: 14.5px; font-weight: 800; }
+
+    .badge { font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; background: var(--card-2); color: var(--muted); border: 1px solid var(--border); }
+    .badge.green { background: rgba(16,185,129,0.16); color: #34d399; border-color: rgba(16,185,129,0.38); }
+    .badge.amber { background: rgba(245,158,11,0.16); color: #fbbf24; border-color: rgba(245,158,11,0.38); }
+    .badge.red { background: rgba(239,68,68,0.16); color: #f87171; border-color: rgba(239,68,68,0.38); }
+    .badge.cyan { background: rgba(6,182,212,0.16); color: #22d3ee; border-color: rgba(6,182,212,0.38); }
+
+    .cam-box { position: relative; width: 100%; border-radius: 14px; overflow: hidden; background: #070a12; border: 1px solid var(--border); aspect-ratio: 480 / 320; }
+    .cam-box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .yolo-bar { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; }
+    .yolo-bar.detected { background: rgba(16,185,129,0.18); border-color: #10b981; color: #6ee7b7; }
+
+    .summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .stat-box { background: var(--card-2); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
+    .stat-label { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+    .stat-val { font-size: 21px; font-weight: 900; }
+    .stat-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+    .progress-track { width: 100%; height: 14px; background: #0b1120; border-radius: 999px; overflow: hidden; border: 1px solid var(--border); margin: 8px 0; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, #6366f1 0%, #10b981 100%); transition: width 0.35s; }
+
+    .mode-switch { display: grid; grid-template-columns: 1fr 1fr; background: #0b1120; padding: 4px; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 14px; }
+    .mode-btn { padding: 10px; border: none; background: transparent; color: var(--muted); font-weight: 700; font-size: 13px; border-radius: 9px; cursor: pointer; }
+    .mode-btn.active { background: var(--primary); color: #fff; }
+
+    .form-group { margin-bottom: 12px; }
+    .form-label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: #cbd5e1; margin-bottom: 6px; }
+    .input-row { display: flex; gap: 8px; }
+    .num-input, .text-input { width: 100%; background: #0b1120; border: 1px solid var(--border); color: var(--text); padding: 11px 13px; border-radius: 12px; font-size: 14px; font-weight: 600; outline: none; }
+    .btn { border: none; border-radius: 12px; padding: 12px 15px; font-size: 13px; font-weight: 800; cursor: pointer; color: #fff; background: var(--primary); display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
+    .btn.full { width: 100%; }
+    .btn.green { background: var(--green); }
+    .btn.cyan { background: #0284c7; }
+    .btn.amber { background: var(--amber); color: #111; }
+    .btn.red { background: var(--red); }
+    .btn.ghost { background: var(--card-2); border: 1px solid var(--border); color: #e2e8f0; }
+
+    .quick-chips { display: flex; gap: 7px; margin: 8px 0 12px; }
+    .chip-btn { flex: 1; background: var(--card-2); border: 1px solid var(--border); color: #e2e8f0; padding: 8px; border-radius: 10px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .rule-box { background: rgba(99,102,241,0.1); border: 1px solid rgba(99,102,241,0.3); border-radius: 12px; padding: 10px 12px; font-size: 12px; color: #c7d2fe; line-height: 1.45; margin-bottom: 12px; }
+    .rule-box.warn { background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.35); color: #fde68a; }
+
+    .sensor-list, .wifi-list, .notif-list { display: flex; flex-direction: column; gap: 8px; }
+    .wifi-list { max-height: 170px; overflow-y: auto; margin-bottom: 10px; }
+    .sensor-item, .wifi-item { background: var(--card-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; }
+    .wifi-item { cursor: pointer; }
+    .notif-item { background: var(--card-2); border: 1px solid var(--border); border-left: 4px solid var(--green); border-radius: 12px; padding: 10px 12px; }
+
+    .bottom-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 460px; background: rgba(15,23,42,0.96); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(5, 1fr); padding: 7px 4px 10px; z-index: 90; }
+    .nav-btn { background: transparent; border: none; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; cursor: pointer; padding: 5px 2px; border-radius: 10px; }
+    .nav-btn.active { color: #818cf8; background: rgba(99,102,241,0.14); }
+  </style>
+</head>
+<body>
+  <div id="pushBanner" class="push-banner">
+    <div id="pushIcon" class="push-icon">🐱</div>
+    <div style="flex:1;">
+      <div id="pushTitle" class="push-title">Kediniz Yemek Yiyor!</div>
+      <div id="pushMsg" class="push-msg">Kamerada kedi algılandı.</div>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">☁️</div>
+        <div>
+          <div class="brand-title">Akıllı Kedi Evi Bulut</div>
+          <div class="brand-sub">
+            <span id="connDot" class="dot"></span>
+            <span id="connText">Bulut Sunucusu Aktif</span>
+          </div>
+        </div>
+      </div>
+      <button onclick="komutGonder('/durdur')" class="estop-mini">🛑 DURDUR</button>
+    </header>
+
+    <main class="content">
+      <!-- ==================== SEKME 1: UZAKTAN KAMERA & DURUM ==================== -->
+      <section id="tab-home" class="tab-page active">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">📷 Uzaktan Canlı Kamera & Roboflow AI</div>
+            <span id="yoloBadge" class="badge cyan">Bulut Aktif</span>
+          </div>
+
+          <div class="cam-box">
+            <img id="camBufA" style="opacity:1;" alt="ESP32-CAM" />
+            <img id="camBufB" style="opacity:0;" alt="ESP32-CAM" />
+          </div>
+
+          <div id="yoloBar" class="yolo-bar">
+            <span id="yoloText">Bulut sunucusu hazır — ESP32 bekleniyor</span>
+            <span id="yoloConf" style="font-size:11px;color:var(--muted);">YOLOv8</span>
+          </div>
+
+          <button id="pwaInstallBtn" onclick="uygulamayiTelefonaKur()" class="btn green full" style="margin-top:10px;display:none;">
+            📲 Ana Ekrana Uygulama Olarak Yükle
+          </button>
+        </div>
+
+        <div class="summary-grid">
+          <div class="stat-box" onclick="sekmeAc('food')" style="cursor:pointer;">
+            <div class="stat-label">🥣 Kaptaki Mama (Max 100g)</div>
+            <div class="stat-val"><span id="homeGram">0.0</span> g</div>
+            <div id="homeFoodSub" class="stat-sub">Kalan kapasite: 100.0 g</div>
+          </div>
+
+          <div class="stat-box" onclick="sekmeAc('water')" style="cursor:pointer;">
+            <div class="stat-label">💧 Su Sensörleri</div>
+            <div id="homeWaterVal" class="stat-val" style="font-size:16px;margin-top:4px;">Normal</div>
+            <div id="homeWaterSub" class="stat-sub">ALT / ÜST / DEPO</div>
+          </div>
+
+          <div class="stat-box">
+            <div class="stat-label">🌡️ Kulübe Ortamı</div>
+            <div class="stat-val" style="font-size:19px;"><span id="homeTemp">-</span> °C</div>
+            <div class="stat-sub">Nem: %<span id="homeHum">-</span> • <span id="homePres">-</span> hPa</div>
+          </div>
+
+          <div class="stat-box" onclick="sekmeAc('ai')" style="cursor:pointer;">
+            <div class="stat-label">🤖 Aktif AI Modeli</div>
+            <div id="homeAiVal" class="stat-val" style="font-size:14px;color:#34d399;margin-top:4px;">YOLOv8</div>
+            <div id="homeAiSub" class="stat-sub">Roboflow Stüdyosu &rarr;</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🔔 Son Kedi & Sistem Bildirimleri</div>
+          </div>
+          <div id="notifContainer" class="notif-list">
+            <div style="color:var(--muted);font-size:12px;">Kedi algılandığında bildirimler burada listelenir.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SEKME 2: UZAKTAN MAMA KONTROLÜ ==================== -->
+      <section id="tab-food" class="tab-page">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🥣 Uzaktan Mama Kontrolü (100 g)</div>
+            <span class="badge green">4.5G Bulut</span>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:baseline;">
+            <div>
+              <span id="foodGramBig" style="font-size:34px;font-weight:900;">0.0</span>
+              <span style="color:var(--muted);font-weight:700;"> / 100 g</span>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:11.5px;color:var(--muted);">Eklenebilir Kalan Kapasite</div>
+              <div style="font-size:18px;font-weight:800;color:#34d399;"><span id="foodRemaining">100.0</span> g</div>
+            </div>
+          </div>
+
+          <div class="progress-track">
+            <div id="foodProgress" class="progress-fill" style="width:0%;"></div>
+          </div>
+          <div id="foodStateText" style="font-size:12px;color:var(--muted);margin-bottom:12px;">Hazır</div>
+
+          <div class="mode-switch">
+            <button id="btnModeOto" class="mode-btn active" onclick="mamaModSec('oto')">⚙️ OTOMATİK MOD</button>
+            <button id="btnModeMan" class="mode-btn" onclick="mamaModSec('manuel')">🖐️ MANUEL EKLEME</button>
+          </div>
+
+          <div id="panelOtoFood">
+            <div class="rule-box">
+              Mama ağırlığı <b>1 gramın altına</b> düştüğünde motor evdeki kaseyi otomatik olarak girdiğiniz hedef değere (maks 100 g) tamamlar.
+            </div>
+            <div class="form-group">
+              <div class="form-label"><span>Otomatik Hedef Gramaj (1–100 g)</span></div>
+              <input id="inputOtoHedef" class="num-input" type="number" min="2" max="100" value="50" />
+            </div>
+            <div class="quick-chips">
+              <button class="chip-btn" onclick="otoHedefSec(30)">30 g</button>
+              <button class="chip-btn" onclick="otoHedefSec(50)">50 g</button>
+              <button class="chip-btn" onclick="otoHedefSec(75)">75 g</button>
+              <button class="chip-btn" onclick="otoHedefSec(100)">100 g</button>
+            </div>
+            <div class="form-group">
+              <div class="form-label"><span>Tetikleme Alt Eşiği (g)</span></div>
+              <input id="inputOtoEsik" class="num-input" type="number" min="1" max="50" step="0.5" value="1" />
+            </div>
+            <button onclick="otoAyarKaydet()" class="btn full">💾 Bulut Üzerinden Ayarı Kaydet</button>
+          </div>
+
+          <div id="panelManFood" style="display:none;">
+            <div class="rule-box warn">
+              Kasede <b><span id="manCurGram">0.0</span> g</b> mama var. Kapasite 100 g olduğu için en fazla <b><span id="manMaxAdd">100</span> g</b> ekleyebilirsiniz.
+            </div>
+            <div class="form-group">
+              <div class="form-label"><span>Eklenecek Mama (+g)</span><span>Maks: <b id="manMaxLabel">100</b> g</span></div>
+              <div class="input-row">
+                <input id="inputManEkle" class="num-input" type="number" min="1" max="100" value="20" />
+                <button onclick="manuelMamaEkle()" class="btn green" style="white-space:nowrap;">🥣 Uzaktan Dök</button>
+              </div>
+            </div>
+            <div class="quick-chips">
+              <button class="chip-btn" onclick="manuelHizli(10)">+10g</button>
+              <button class="chip-btn" onclick="manuelHizli(25)">+25g</button>
+              <button class="chip-btn" onclick="manuelHizli(50)">+50g</button>
+              <button class="chip-btn" onclick="manuelTam()">Tam (+<span id="chipMaxAdd">100</span>g)</button>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:14px;">
+            <button onclick="komutGonder('/dara')" class="btn ghost" style="font-size:12px;">⚖️ Dara Al</button>
+            <button onclick="komutGonder('/mamadur')" class="btn red" style="font-size:12px;">⏹️ Durdur</button>
+            <button onclick="komutGonder('/sifirla')" class="btn ghost" style="font-size:12px;">🔄 Sıfırla</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SEKME 3: UZAKTAN SU SENSÖRLERİ ==================== -->
+      <section id="tab-water" class="tab-page">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">💧 Su Şamandıra Sensörleri</div>
+            <span class="badge cyan">ALT / ÜST / DEPO</span>
+          </div>
+          <div class="sensor-list" style="margin-bottom:14px;">
+            <div class="sensor-item"><span>🔼 ÜST Sınır Sensörü (GPIO 26)</span><span id="sensUstBadge" class="badge">-</span></div>
+            <div class="sensor-item"><span>🔽 ALT Sınır Sensörü (GPIO 25)</span><span id="sensAltBadge" class="badge">-</span></div>
+            <div class="sensor-item"><span>🛢️ Ana Su Deposu (GPIO 27)</span><span id="sensDepoBadge" class="badge">-</span></div>
+            <div class="sensor-item"><span>⚙️ 12V Su Pompası (GPIO 23)</span><span id="sensPompaBadge" class="badge">-</span></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+            <button onclick="komutGonder('/pompa?mod=oto')" class="btn green">✅ Oto Su Açık</button>
+            <button onclick="komutGonder('/pompa?mod=kapat')" class="btn ghost">⏸️ Oto Su Kapalı</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button onclick="komutGonder('/sudoldur')" class="btn cyan">💧 ÜST'e Doldur</button>
+            <button onclick="komutGonder('/sudur')" class="btn red">⏹️ Pompa Kapat</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SEKME 4: ROBOFLOW & ÖZEL YOLOv8 STÜDYOSU ==================== -->
+      <section id="tab-ai" class="tab-page">
+        <!-- 1. Eğitim Verisi Toplama Kartı -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">📸 1. Adım: Roboflow Eğitim Verisi Topla</div>
+            <span class="badge cyan"><span id="rfCount">0</span> Kare</span>
+          </div>
+          <div class="rule-box">
+            Kendi <b>ESP32-CAM</b> açınızdan 50–100 kare fotoğraf çekip ZIP olarak indirin, <b>Roboflow</b>'da etiketleyip Google Colab dosyamızla eğitin (%98+ doğruluk sağlar!).
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+            <button onclick="rfTekKare()" class="btn primary">📸 Tek Kare Kaydet</button>
+            <button id="btnOtoRf" onclick="rfOtoDegistir()" class="btn ghost">🎥 Oto Kayıt (2 sn)</button>
+          </div>
+          <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;">
+            <a href="/api/roboflow/indir.zip" class="btn green">📦 Fotoğrafları ZIP İndir</a>
+            <button onclick="rfTemizle()" class="btn red">🗑️ Sil</button>
+          </div>
+        </div>
+
+        <!-- 2. Eğitilen best.onnx Modelini veya Roboflow API Yükleme Kartı -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🧠 2. Adım: Roboflow Modelini Bağla</div>
+            <span id="aiModelBadge" class="badge green">Aktif</span>
+          </div>
+          <div id="aiModelDesc" style="font-size:12px;color:var(--muted);margin-bottom:10px;">Model bilgisi yükleniyor...</div>
+
+          <div class="form-group">
+            <div class="form-label"><span>Yöntem A: Colab Çıktısı 'best.onnx' Yükle (Sınırsız)</span></div>
+            <input id="ptFileInput" type="file" accept=".onnx" class="text-input" style="padding:8px;" />
+          </div>
+          <button onclick="modelYukle()" class="btn full green" style="margin-bottom:12px;">📤 'best.onnx' Modelini Yükle & Aktif Et</button>
+
+          <div class="form-group">
+            <div class="form-label"><span>Yöntem B: Doğrudan Roboflow API Key + Model ID</span></div>
+            <input id="rfKeyInput" type="password" class="text-input" placeholder="Roboflow Private API Key" style="margin-bottom:6px;" />
+            <input id="rfModelInput" type="text" class="text-input" placeholder="Proje/Versiyon (örn: kedi-tespit/1)" />
+          </div>
+          <button onclick="rfApiKaydet()" class="btn full ghost" style="margin-bottom:12px;">🔗 Roboflow API Bağla</button>
+
+          <div class="form-group">
+            <div class="form-label">
+              <span>Algılama Güven Eşiği (Confidence)</span>
+              <span id="confLabel">%35</span>
+            </div>
+            <input id="confRange" type="range" min="15" max="85" value="35" style="width:100%;" oninput="esikGuncelle(this.value)" />
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SEKME 5: İLK WI-FI + BULUT EŞLEŞTİRME ==================== -->
+      <section id="tab-wifi" class="tab-page">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">📶 İlk Kurulum (ESP32 &rarr; Ev Wi-Fi + Bulut)</div>
+            <span class="badge amber">1 Kere Yapılır</span>
+          </div>
+
+          <div class="rule-box">
+            <b>Sadece İlk Kurulumda Yapılır:</b><br/>
+            1) Telefon Wi-Fi ayarlarından <b>AkilliKulube-Kurulum</b> (Şifre: <b>12345678</b>) ağına bağlanın <i>(mobil veriyi geçici kapatın)</i>.<br/>
+            2) Ev Wi-Fi adınızı, şifrenizi ve bu Bulut Sunucu adresini girip <b>Kaydet</b>'e basın.<br/>
+            3) Bundan sonra evde PC açık olmadan <b>dünyanın her yerinden 4.5G ile</b> kullanabilirsiniz!
+          </div>
+
+          <button onclick="dogrudanEspWifiTara()" class="btn cyan full" style="margin-bottom:10px;">
+            🔍 ESP32 Üzerinden Ev Wi-Fi Ağlarını Tara (192.168.4.1)
+          </button>
+
+          <div id="espWifiList" class="wifi-list"></div>
+
+          <div class="form-group">
+            <div class="form-label"><span>Ev Wi-Fi Adı (2.4 GHz SSID)</span></div>
+            <input id="wSsid" class="text-input" type="text" placeholder="Örn: Superonline_2.4G" />
+          </div>
+
+          <div class="form-group">
+            <div class="form-label"><span>Ev Wi-Fi Şifresi</span></div>
+            <input id="wPass" class="text-input" type="password" placeholder="Ev Wi-Fi şifreniz" />
+          </div>
+
+          <div class="form-group">
+            <div class="form-label"><span>Bulut Sunucu Adresi (Otomatik Dolduruldu)</span></div>
+            <input id="wCloud" class="text-input" type="text" />
+          </div>
+
+          <button onclick="espBulutEslestir()" class="btn full green" style="margin-bottom:10px;">
+            🔗 İki ESP32'yi Ev Wi-Fi + Buluta Kalıcı Bağla
+          </button>
+
+          <button onclick="espSifirla()" class="btn full red">
+            🗑️ ESP32 Wi-Fi Hafızasını Sıfırla
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav">
+      <button id="nav-home" class="nav-btn active" onclick="sekmeAc('home')"><span>📷</span><span>Kamera</span></button>
+      <button id="nav-food" class="nav-btn" onclick="sekmeAc('food')"><span>🥣</span><span>Mama</span></button>
+      <button id="nav-water" class="nav-btn" onclick="sekmeAc('water')"><span>💧</span><span>Su</span></button>
+      <button id="nav-ai" class="nav-btn" onclick="sekmeAc('ai')"><span>🤖</span><span>Roboflow AI</span></button>
+      <button id="nav-wifi" class="nav-btn" onclick="sekmeAc('wifi')"><span>📶</span><span>Kurulum</span></button>
+    </nav>
+  </div>
+
+  <script>
+    let sonDurum = null;
+    let sonBildirimId = 0;
+    let otoRfAktif = false;
+    let pwaPrompt = null;
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault(); pwaPrompt = e;
+      document.getElementById("pwaInstallBtn").style.display = "inline-flex";
+    });
+    async function uygulamayiTelefonaKur() {
+      if (pwaPrompt) {
+        pwaPrompt.prompt(); await pwaPrompt.userChoice;
+        document.getElementById("pwaInstallBtn").style.display = "none";
+      } else if (isIos) {
+        alert("📲 iPhone / iPad Ana Ekrana Kurulum:\n\n1) Safari'nin altındaki Paylaş [↑] simgesine (veya '...' -> Paylaş'a) basın.\n2) Aşağı kaydırıp 'Ana Ekrana Ekle' deyin!");
+      } else {
+        alert("💻 Tarayıcıdan Uygulama Olarak Kurulum:\n\n• Chrome / Edge / Brave: Adres çubuğunun en sağındaki 'Uygulamayı Yükle' (bilgisayar/indirme) simgesine veya sağ üst ⋮ menüden 'Kaydet ve Paylaş -> Kısayol oluştur / Yükle'ye tıklayın.\n• Opera / Firefox masaüstü uygulama kurulumunu desteklemez (Chrome veya Edge ile açın).");
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      if (!isStandalone) {
+        document.getElementById("pwaInstallBtn").style.display = "inline-flex";
+      }
+      document.getElementById("wCloud").value = window.location.origin;
+      durumGuncelle();
+      setInterval(durumGuncelle, 1200);
+      baslatKamera();
+    });
+
+    function sekmeAc(ad) {
+      document.querySelectorAll(".tab-page").forEach(e => e.classList.remove("active"));
+      document.querySelectorAll(".nav-btn").forEach(e => e.classList.remove("active"));
+      document.getElementById("tab-" + ad).classList.add("active");
+      document.getElementById("nav-" + ad).classList.add("active");
+    }
+
+    function baslatKamera() {
+      const a = document.getElementById("camBufA"), b = document.getElementById("camBufB");
+      let f = a, bk = b;
+      function cek() {
+        bk.onload = () => {
+          bk.style.opacity = "1"; f.style.opacity = "0";
+          const t = f; f = bk; bk = t;
+          setTimeout(cek, 130);
+        };
+        bk.onerror = () => setTimeout(cek, 800);
+        bk.src = "/api/kamera/kare?t=" + Date.now();
+      }
+      cek();
+    }
+
+    function sesCal() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator(), g = ctx.createGain();
+        osc.frequency.setValueAtTime(587, ctx.currentTime);
+        osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
+        g.gain.setValueAtTime(0.2, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + 0.45);
+      } catch (e) {}
+    }
+
+    function ustBildirim(baslik, mesaj, ikon = "🐱", uyari = false) {
+      const b = document.getElementById("pushBanner");
+      document.getElementById("pushIcon").textContent = ikon;
+      document.getElementById("pushTitle").textContent = baslik;
+      document.getElementById("pushMsg").textContent = mesaj;
+      b.classList.toggle("warn", uyari);
+      b.classList.add("show");
+      sesCal();
+      if (navigator.vibrate) navigator.vibrate([200, 80, 200]);
+      clearTimeout(window._pt);
+      window._pt = setTimeout(() => b.classList.remove("show"), 4500);
+    }
+
+    async function durumGuncelle() {
+      try {
+        const r = await fetch("/durum");
+        const j = await r.json();
+        sonDurum = j;
+
+        const bagli = j.wifi && j.wifi.bagli;
+        document.getElementById("connDot").classList.toggle("online", Boolean(bagli));
+        document.getElementById("connText").textContent = bagli
+          ? `Evdeki ESP32 Bağlı (${j.wifi.ssid || 'Online'})`
+          : "Bulut Aktif • Evdeki ESP32 Bekleniyor";
+
+        if (j.yolo) {
+          document.getElementById("yoloText").textContent = j.yolo.durumMetni;
+          document.getElementById("yoloConf").textContent = j.yolo.kediTespit ? `%${j.yolo.guven}` : (j.yolo.ozelModel ? "Roboflow best.pt" : "YOLOv8");
+          document.getElementById("yoloBar").classList.toggle("detected", Boolean(j.yolo.kediTespit));
+          const yb = document.getElementById("yoloBadge");
+          if (j.yolo.kediTespit) { yb.className = "badge green"; yb.textContent = `🐱 KEDİ (%${j.yolo.guven})`; }
+          else if (j.yolo.kameraBagli) { yb.className = "badge cyan"; yb.textContent = "Uzaktan Canlı"; }
+          else { yb.className = "badge amber"; yb.textContent = "Kamera Bekleniyor"; }
+
+          document.getElementById("homeAiVal").textContent = j.yolo.ozelModel ? "Roboflow best.pt" : "Standart YOLOv8";
+          document.getElementById("aiModelDesc").textContent = j.yolo.model;
+          document.getElementById("aiModelBadge").textContent = j.yolo.ozelModel ? "Özel Model Aktif" : "best.pt Bekleniyor";
+        }
+
+        if (j.roboflow) {
+          document.getElementById("rfCount").textContent = j.roboflow.kayitliKareSayisi;
+          otoRfAktif = j.roboflow.otoKayitAktif;
+          const rfBtn = document.getElementById("btnOtoRf");
+          rfBtn.className = otoRfAktif ? "btn amber" : "btn ghost";
+          rfBtn.textContent = otoRfAktif ? "⏹️ Oto Kaydı Durdur" : "🎥 Oto Kayıt (2 sn)";
+        }
+
+        const gram = Math.max(0, Number(j.gram || 0));
+        const kalan = Math.max(0, 100 - gram);
+        const tamKalan = Math.floor(kalan);
+        document.getElementById("homeGram").textContent = gram.toFixed(1);
+        document.getElementById("homeFoodSub").textContent = `Kalan kapasite: ${kalan.toFixed(1)} g`;
+        document.getElementById("foodGramBig").textContent = gram.toFixed(1);
+        document.getElementById("foodRemaining").textContent = kalan.toFixed(1);
+        document.getElementById("foodProgress").style.width = Math.min(100, gram) + "%";
+        document.getElementById("foodStateText").textContent = j.mama || "";
+        document.getElementById("manCurGram").textContent = gram.toFixed(1);
+        document.getElementById("manMaxAdd").textContent = tamKalan;
+        document.getElementById("manMaxLabel").textContent = tamKalan;
+        document.getElementById("chipMaxAdd").textContent = tamKalan;
+
+        document.getElementById("homeWaterVal").textContent = j.ust ? "ÜST Dolu" : (j.alt ? "ALT Düşük!" : "Normal");
+        document.getElementById("sensUstBadge").textContent = j.ust ? "ÜST DOLU" : "AÇIK";
+        document.getElementById("sensAltBadge").textContent = j.alt ? "SU AZ" : "NORMAL";
+        document.getElementById("sensDepoBadge").textContent = j.depoBos ? "DEPO BOŞ!" : "DOLU";
+        document.getElementById("sensPompaBadge").textContent = j.pompa ? "ÇALIŞIYOR" : "KAPALI";
+
+        document.getElementById("homeTemp").textContent = j.sicaklik !== null ? j.sicaklik : "-";
+        document.getElementById("homeHum").textContent = j.nem !== null ? j.nem : "-";
+        document.getElementById("homePres").textContent = j.basinc !== null ? Math.round(j.basinc) : "-";
+
+        if (j.sonBildirimId && j.sonBildirimId > sonBildirimId) {
+          if (sonBildirimId !== 0 && j.bildirimler && j.bildirimler.length > 0) {
+            ustBildirim(j.bildirimler[0].baslik, j.bildirimler[0].mesaj, "🐱", false);
+          }
+          sonBildirimId = j.sonBildirimId;
+        }
+        if (j.bildirimler && j.bildirimler.length > 0) {
+          document.getElementById("notifContainer").innerHTML = j.bildirimler.slice(0, 6).map(b => `
+            <div class="notif-item">
+              <div style="display:flex;justify-content:space-between;font-weight:700;font-size:13px;">
+                <span>${b.baslik}</span><span style="color:var(--muted);font-size:11px;">${b.zaman}</span>
+              </div>
+              <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">${b.mesaj}</div>
+            </div>
+          `).join("");
+        }
+      } catch (e) {}
+    }
+
+    // Mama Fonksiyonları
+    async function mamaModSec(mod) {
+      const isOto = mod === "oto";
+      document.getElementById("btnModeOto").classList.toggle("active", isOto);
+      document.getElementById("btnModeMan").classList.toggle("active", !isOto);
+      document.getElementById("panelOtoFood").style.display = isOto ? "block" : "none";
+      document.getElementById("panelManFood").style.display = isOto ? "none" : "block";
+      await komutGonder(`/mod?m=${mod}`);
+    }
+    function otoHedefSec(g) { document.getElementById("inputOtoHedef").value = g; otoAyarKaydet(); }
+    async function otoAyarKaydet() {
+      const h = Number(document.getElementById("inputOtoHedef").value);
+      const e = Number(document.getElementById("inputOtoEsik").value);
+      await komutGonder(`/ayar?hedef=${h}&esik=${e}`);
+    }
+    function manuelHizli(g) { document.getElementById("inputManEkle").value = g; manuelMamaEkle(); }
+    function manuelTam() {
+      const kalan = sonDurum ? Math.floor(Math.max(0, 100 - Number(sonDurum.gram || 0))) : 100;
+      document.getElementById("inputManEkle").value = kalan;
+      manuelMamaEkle();
+    }
+    async function manuelMamaEkle() {
+      const g = Number(document.getElementById("inputManEkle").value);
+      await komutGonder(`/ekle?g=${g}`);
+    }
+    async function komutGonder(url) {
+      try {
+        const r = await fetch(url);
+        const t = await r.text();
+        ustBildirim(r.ok ? "Bulut Komutu İletildi" : "Uyarı", t, r.ok ? "☁️" : "⚠️", !r.ok);
+      } catch (e) {}
+    }
+
+    // Roboflow Veri Toplama & Model Yükleme
+    async function rfTekKare() {
+      const r = await fetch("/api/roboflow/kare-kaydet");
+      const j = await r.json();
+      ustBildirim(j.ok ? "📸 Kare Kaydedildi" : "Uyarı", j.mesaj, j.ok ? "📸" : "⚠️", !j.ok);
+      durumGuncelle();
+    }
+    async function rfOtoDegistir() {
+      const r = await fetch(`/api/roboflow/oto-kayit?aktif=${otoRfAktif ? 0 : 1}`);
+      const j = await r.json();
+      ustBildirim("Roboflow Veri Kaydı", j.mesaj, "🎥", false);
+      durumGuncelle();
+    }
+    async function rfTemizle() {
+      const r = await fetch("/api/roboflow/temizle");
+      const j = await r.json();
+      ustBildirim("Temizlendi", j.mesaj, "🗑️", false);
+      durumGuncelle();
+    }
+    async function esikGuncelle(val) {
+      document.getElementById("confLabel").textContent = "%" + val;
+      await fetch(`/api/model/esik?conf=${Number(val) / 100}`);
+    }
+    async function modelYukle() {
+      const inp = document.getElementById("ptFileInput");
+      if (!inp.files || !inp.files[0]) {
+        ustBildirim("Dosya Seçilmedi", "Lütfen Colab'dan indirdiğiniz best.onnx dosyasını seçin.", "⚠️", true);
+        return;
+      }
+      const fd = new FormData();
+      fd.append("file", inp.files[0]);
+      const conf = Number(document.getElementById("confRange").value) / 100;
+      ustBildirim("Yükleniyor...", "Özel best.onnx modeliniz bulut sunucusuna yükleniyor...", "⏳", false);
+      const r = await fetch(`/api/model/yukle?conf=${conf}`, { method: "POST", body: fd });
+      const j = await r.json();
+      ustBildirim(j.ok ? "🧠 Özel Model Aktif!" : "Yükleme Hatası", j.mesaj, j.ok ? "✅" : "⚠️", !j.ok);
+      durumGuncelle();
+    }
+    async function rfApiKaydet() {
+      const k = document.getElementById("rfKeyInput").value.trim();
+      const m = document.getElementById("rfModelInput").value.trim();
+      const r = await fetch(`/api/model/roboflow-api?apiKey=${encodeURIComponent(k)}&modelId=${encodeURIComponent(m)}`);
+      const j = await r.json();
+      ustBildirim("Roboflow API", j.mesaj, "✅", false);
+      durumGuncelle();
+    }
+
+    // Doğrudan ESP32 Kurulum AP (192.168.4.1) ile İlk Eşleştirme
+    async function dogrudanEspWifiTara() {
+      try {
+        const r = await fetch("http://192.168.4.1/wifitara");
+        const list = await r.json();
+        document.getElementById("espWifiList").innerHTML = list.map(a => `
+          <div class="wifi-item" onclick="document.getElementById('wSsid').value='${a.ssid}'">
+            <span style="font-weight:700;">📶 ${a.ssid}</span>
+            <span class="badge green">${a.rssi} dBm</span>
+          </div>
+        `).join("");
+        ustBildirim("Ağlar Bulundu", "Ev Wi-Fi ağınızı listeden seçip şifrenizi girin.", "✅", false);
+      } catch (e) {
+        ustBildirim("192.168.4.1 Ulaşılamadı", "Önce telefon Wi-Fi ayarlarından 'AkilliKulube-Kurulum' (Şifre: 12345678) ağına bağlanın.", "📡", true);
+      }
+    }
+
+    async function espBulutEslestir() {
+      const ssid = document.getElementById("wSsid").value.trim();
+      const pass = document.getElementById("wPass").value.trim();
+      const cloud = document.getElementById("wCloud").value.trim();
+      if (!ssid || !cloud) {
+        ustBildirim("Eksik Bilgi", "Ev Wi-Fi adı ve Bulut Sunucu adresi gereklidir.", "⚠️", true);
+        return;
+      }
+      try {
+        const url = `http://192.168.4.1/wifi?ssid=${encodeURIComponent(ssid)}&pass=${encodeURIComponent(pass)}&cloud=${encodeURIComponent(cloud)}`;
+        // HTTPS uzerinden HTTP 192.168.4.1 Mixed-Content engeline takilmamak icin yeni sekmede / ust pencereden gonderir!
+        window.open(url, "_blank");
+        ustBildirim("✅ Eşleştirme İsteği Gönderildi!", "Açılan sekmede 'ok: true' yazısını gördüyseniz iki ESP32 de bağlanıyor! Şimdi Wi-Fi'ınızı normal ağınıza alabilirsiniz.", "✅", false);
+      } catch (e) {
+        ustBildirim("Bağlantı Hatası", "Telefonunuzun 'AkilliKulube-Kurulum' Wi-Fi ağına bağlı olduğundan emin olun.", "⚠️", true);
+      }
+    }
+
+    async function espSifirla() {
+      try {
+        await fetch("http://192.168.4.1/wifisifirla");
+      } catch (e) {}
+      ustBildirim("Sıfırlama Gönderildi", "Kart üzerindeki BOOT tuşuna 2.5 sn basılı tutarak da Wi-Fi sıfırlayabilirsiniz.", "🔄", false);
+    }
+  </script>
+</body>
+</html>
