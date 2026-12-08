@@ -63,7 +63,7 @@
 #define HREF_GPIO_NUM     23
 #define PCLK_GPIO_NUM     22
 
-#define FLAS_LED_PIN       4   // Beyaz flaş LED (kediyi rahatsız etmemesi için kapalı tutulur)
+#define FLAS_LED_PIN       4   // Beyaz flaş LED (uygulamadan uzaktan açılıp kapatılabilir)
 #define SIFIRLAMA_PIN     12   // İsteğe bağlı: 2.5 sn GND'ye çekilirse Wi-Fi hafızasını sıfırlar
 
 Preferences nvs;
@@ -71,10 +71,19 @@ String kayitliSsid   = "";
 String kayitliSifre  = "";
 String bulutUrl      = "";
 String cihazAnahtari = VARSAYILAN_ANAHTAR;
+bool   flasAcik      = false;
+bool   yerelFlasBildir = false;
 
 httpd_handle_t sayfaSunucu = NULL;
 httpd_handle_t yayinSunucu = NULL;
 unsigned long sifirlaBasiliT0 = 0;
+
+void flasAyarla(bool ac) {
+  if (flasAcik == ac) return;
+  flasAcik = ac;
+  digitalWrite(FLAS_LED_PIN, flasAcik ? HIGH : LOW);
+  Serial.println(flasAcik ? "[FLAS] Kamera flasi ACILDI" : "[FLAS] Kamera flasi KAPATILDI");
+}
 
 // ---------------- BASİT JSON ALAN OKUYUCU ----------------
 String jsonDegerOku(const String& json, const String& alan) {
@@ -220,14 +229,44 @@ static esp_err_t sifirlaHandler(httpd_req_t* req) {
   return ESP_OK;
 }
 
+static esp_err_t flasHandler(httpd_req_t* req) {
+  char sorgu[32] = {0};
+  bool yeni = !flasAcik;
+  if (httpd_req_get_url_query_str(req, sorgu, sizeof(sorgu)) == ESP_OK) {
+    char deger[8] = {0};
+    if (httpd_query_key_value(sorgu, "ac", deger, sizeof(deger)) == ESP_OK) {
+      yeni = (strcmp(deger, "0") != 0);
+    }
+  }
+  flasAyarla(yeni);
+  yerelFlasBildir = true;
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+  httpd_resp_sendstr(req, flasAcik ? "{\"ok\":true,\"flas\":true}" : "{\"ok\":true,\"flas\":false}");
+  return ESP_OK;
+}
+
+static esp_err_t durumHandler(httpd_req_t* req) {
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+  httpd_resp_sendstr(req, flasAcik ? "{\"ok\":true,\"flas\":true}" : "{\"ok\":true,\"flas\":false}");
+  return ESP_OK;
+}
+
 static esp_err_t sayfaHandler(httpd_req_t* req) {
   static const char html[] =
     "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
     "<title>ESP32-CAM Kedi Kamerasi</title>"
     "<body style='margin:0;background:#0b1120;color:#e2e8f0;font-family:sans-serif;text-align:center;padding:16px'>"
     "<h3>Akilli Kedi Evi — ESP32-CAM</h3>"
-    "<img id='v' style='width:100%;max-width:520px;border-radius:14px;border:1px solid #2a3950'/>"
-    "<script>document.getElementById('v').src='http://'+location.hostname+':81/stream';</script></body>";
+    "<img id='v' style='width:100%;max-width:520px;border-radius:14px;border:1px solid #2a3950;display:block;margin:0 auto 12px'/>"
+    "<button id='fb' onclick='flas()' style='padding:12px 22px;border-radius:12px;border:1px solid #2a3950;background:#1e293b;color:#f8fafc;font-weight:800;font-size:14px;cursor:pointer'>Kamera Flasi: KAPALI</button>"
+    "<script>"
+    "document.getElementById('v').src='http://'+location.hostname+':81/stream';"
+    "function ciz(a){var b=document.getElementById('fb');b.style.background=a?'#f59e0b':'#1e293b';b.style.color=a?'#111':'#f8fafc';b.textContent=a?'Kamera Flasi: ACIK (Kapat)':'Kamera Flasi: KAPALI (Ac)';}"
+    "function flas(){fetch('/flas').then(r=>r.json()).then(j=>ciz(j.flas));}"
+    "setInterval(()=>fetch('/durum').then(r=>r.json()).then(j=>ciz(j.flas)).catch(()=>{}),1500);"
+    "</script></body>";
   httpd_resp_set_type(req, "text/html");
   return httpd_resp_send(req, html, strlen(html));
 }
@@ -239,10 +278,14 @@ void yerelSunuculariBaslat() {
   cfg.server_port = 80;
   httpd_uri_t uKok     = { "/",            HTTP_GET, sayfaHandler,   NULL };
   httpd_uri_t uKare    = { "/capture",     HTTP_GET, kareHandler,    NULL };
+  httpd_uri_t uFlas    = { "/flas",        HTTP_GET, flasHandler,    NULL };
+  httpd_uri_t uDurum   = { "/durum",       HTTP_GET, durumHandler,   NULL };
   httpd_uri_t uSifirla = { "/wifisifirla", HTTP_GET, sifirlaHandler, NULL };
   if (httpd_start(&sayfaSunucu, &cfg) == ESP_OK) {
     httpd_register_uri_handler(sayfaSunucu, &uKok);
     httpd_register_uri_handler(sayfaSunucu, &uKare);
+    httpd_register_uri_handler(sayfaSunucu, &uFlas);
+    httpd_register_uri_handler(sayfaSunucu, &uDurum);
     httpd_register_uri_handler(sayfaSunucu, &uSifirla);
   }
 
@@ -393,8 +436,20 @@ void bulutaKareGonder() {
     bulutHttp.addHeader("Content-Type", "image/jpeg");
     bulutHttp.addHeader("X-Cihaz-Anahtari", cihazAnahtari);
     bulutHttp.addHeader("X-Kamera-IP", WiFi.localIP().toString());
+    bool yerelGonderildi = yerelFlasBildir;
+    if (yerelGonderildi) {
+      bulutHttp.addHeader("X-Kamera-Flas-Yerel", flasAcik ? "1" : "0");
+      yerelFlasBildir = false;
+    }
     int kod = bulutHttp.POST(fb->buf, fb->len);
-    if (kod <= 0) {
+    if (kod == 200) {
+      String yanit = bulutHttp.getString();
+      if (!yerelGonderildi) {
+        String bulutFlas = jsonDegerOku(yanit, "flas");
+        if (bulutFlas == "true") flasAyarla(true);
+        else if (bulutFlas == "false") flasAyarla(false);
+      }
+    } else if (kod <= 0) {
       bulutHttp.end();
       aktifEndpoint = "";
     }

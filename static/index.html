@@ -158,6 +158,10 @@
             <span id="yoloConf" style="font-size:11px;color:var(--muted);">AI Aktif</span>
           </div>
 
+          <button id="btnFlas" onclick="flasDegistir()" class="btn ghost full" style="margin-top:10px;">
+            🔦 Kamera Flaşı: KAPALI (Açmak İçin Dokun)
+          </button>
+
           <button id="pwaInstallBtn" onclick="uygulamayiTelefonaKur()" class="btn green full" style="margin-top:10px;display:none;">
             📲 Ana Ekrana Uygulama Olarak Yükle
           </button>
@@ -579,6 +583,10 @@
         else { yb.className = "badge amber"; yb.textContent = "Kamera Bekleniyor"; }
       }
 
+      if (typeof j.flas === "boolean") {
+        flasButonGuncelle(j.flas);
+      }
+
       const gram = Math.max(0, Number(j.gram || 0));
       const kalan = Math.max(0, 100 - gram);
       const tamKalan = Math.floor(kalan);
@@ -655,6 +663,30 @@
         arayuzuCiz(j, false);
         try { localStorage.setItem("ake_son_durum", JSON.stringify(j)); } catch (e) {}
       } catch (e) {}
+    }
+
+    function flasButonGuncelle(acik) {
+      const btn = document.getElementById("btnFlas");
+      if (!btn) return;
+      btn.className = acik ? "btn amber full" : "btn ghost full";
+      btn.textContent = acik
+        ? "💡 Kamera Flaşı: AÇIK (Kapatmak İçin Dokun)"
+        : "🔦 Kamera Flaşı: KAPALI (Açmak İçin Dokun)";
+    }
+
+    async function flasDegistir() {
+      const mevcut = Boolean(sonDurum && sonDurum.flas);
+      const hedef = mevcut ? 0 : 1;
+      flasButonGuncelle(Boolean(hedef));
+      try {
+        const r = await fetch(`/flas?ac=${hedef}`);
+        const j = await r.json();
+        if (sonDurum) sonDurum.flas = Boolean(j.flas);
+        flasButonGuncelle(Boolean(j.flas));
+        ustBildirim("Kamera Flaşı", j.mesaj, j.flas ? "💡" : "🔦", false);
+      } catch (e) {
+        flasButonGuncelle(mevcut);
+      }
     }
 
     // Mama Fonksiyonları

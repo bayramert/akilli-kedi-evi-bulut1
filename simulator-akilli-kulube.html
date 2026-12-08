@@ -1929,8 +1929,8 @@ button { cursor: pointer; }
       const mcu = live.mcu;
       const glow = el.querySelector('[data-dyn="flashglow"]');
       if (glow) {
-        const on = st.powered && live.mainId === c.id && mcu && mcu.isOutputHigh(4);
-        glow.setAttribute('opacity', on ? '0.85' : '0');
+        const on = st.powered && ((live.mainId === c.id && mcu && mcu.isOutputHigh(4)) || (live.mainId !== c.id && live.cam && live.cam.flash));
+        glow.setAttribute('opacity', on ? '0.9' : '0');
       }
       const unsafe = live.mainId === c.id ? live.espUnsafe : live.camUnsafe;
       const pled = el.querySelector('[data-dyn="pled"]');
@@ -7689,7 +7689,8 @@ void loop() {
       const ap = (this.mcu.running && this.mcu.wifi.ap && this.mcu.wifi.ap.ssid) || sta;
       const ip = sta && !(this.mcu.wifi.ap) ? '192.168.43.81' : '192.168.4.50';
       let msg = !st.powered ? 'beslemesiz' : this.val.camUnsafe ? 'güvenli olmayan besleme' : !ap ? 'ana ESP32 Wi-Fi ağı yok' : 'yayında';
-      return { id: this.cam.id, powered, v5: st.v5, ap: !!ap, ssid: ap || null, ip, streaming: powered && !!ap, msg };
+      const flash = !!(powered && this.camFlash);
+      return { id: this.cam.id, powered, v5: st.v5, ap: !!ap, ssid: ap || null, ip, streaming: powered && !!ap, flash, msg };
     }
 
     /* ---- zaman ---- */
@@ -9500,8 +9501,11 @@ void loop() {
       if (cs && host === cs.ip) {
         this.loaded = true;
         if (!cs.streaming) { this.log('GET', abs, 'ERR', 0, 0); this.renderError({ code: 'ERR_ADDRESS_UNREACHABLE', msg: 'ESP32-CAM (' + cs.ip + ') ağda değil: ' + cs.msg + '.' }); return; }
+        let pathName = '/';
+        try { const uo = new URL(abs); pathName = uo.pathname; if (pathName === '/flas') { const ac = uo.searchParams.get('ac'); this.app.engine.camFlash = ac == null ? !this.app.engine.camFlash : ac !== '0'; } } catch (e) {}
+        const fl = !!this.app.engine.camFlash;
         this.log('GET', abs, 200, 0, 0);
-        this.renderResponse({ status: 200, type: 'text/html', body: "<body style='margin:0;background:#111;color:#eee;font-family:sans-serif;text-align:center'><h3>Kedi Kamera</h3><img style='width:100%;max-width:800px' src='http://" + cs.ip + ":81/stream'><p style='font-size:12px;color:#999'>Simülatör: kamera kodu (kedi_kamera.ino) burada çalışmaz; görüntü simüle edilir.</p></body>" });
+        this.renderResponse({ status: 200, type: 'text/html', body: "<body style='margin:0;background:#111;color:#eee;font-family:sans-serif;text-align:center;padding:12px'><h3>Kedi Kamera (ESP32-CAM)</h3><img style='width:100%;max-width:800px;border-radius:10px' src='http://" + cs.ip + ":81/stream'><p><a href='http://" + cs.ip + "/flas' style='display:inline-block;padding:10px 18px;border-radius:9px;text-decoration:none;font-weight:700;background:" + (fl ? "#f59e0b;color:#111" : "#2a3950;color:#fff") + "'>" + (fl ? "💡 Flaş: AÇIK (Kapat)" : "🔦 Flaş: KAPALI (Aç)") + "</a></p><p style='font-size:12px;color:#999'>Simülatör: ESP32-CAM IO4 flaş LED'i devre üzerinde de yanar.</p></body>" });
         return;
       }
       this.loaded = true;
@@ -9861,9 +9865,10 @@ void loop() {
       ctx.textAlign = 'left';
       return;
     }
-    // masa / zemin
-    const g = ctx.createRadialGradient(W * 0.5, H * 0.45, 20, W * 0.5, H * 0.5, W * 0.7);
-    g.addColorStop(0, '#6b5a48'); g.addColorStop(1, '#3a2f25');
+    // masa / zemin (flaş açıksa parlak spot aydınlatma)
+    const g = ctx.createRadialGradient(W * 0.5, H * 0.45, 16, W * 0.5, H * 0.5, W * 0.72);
+    if (cs.flash) { g.addColorStop(0, '#a89276'); g.addColorStop(0.6, '#6e5c47'); g.addColorStop(1, '#3f3428'); }
+    else { g.addColorStop(0, '#6b5a48'); g.addColorStop(1, '#3a2f25'); }
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     // kap
     const cx = W * 0.5, cy = H * 0.56, R = Math.min(W, H) * 0.34;
@@ -9891,9 +9896,14 @@ void loop() {
       }
     }
     // zaman damgası + etiket
+    if (cs.flash) {
+      const fg = ctx.createRadialGradient(W * 0.5, H * 0.5, 10, W * 0.5, H * 0.5, W * 0.65);
+      fg.addColorStop(0, 'rgba(255,250,210,0.28)'); fg.addColorStop(1, 'rgba(255,250,210,0.02)');
+      ctx.fillStyle = fg; ctx.fillRect(0, 0, W, H);
+    }
     ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, H - 22, W, 22);
     ctx.fillStyle = '#e8ecee'; ctx.font = '11px monospace';
-    ctx.fillText('ESP32-CAM ' + cs.ip + ' · simüle görüntü', 8, H - 7);
+    ctx.fillText('ESP32-CAM ' + cs.ip + (cs.flash ? ' · 💡 FLAŞ AÇIK' : ' · simüle görüntü'), 8, H - 7);
     const d = new Date();
     ctx.textAlign = 'right'; ctx.fillText(d.toLocaleTimeString('tr-TR'), W - 8, H - 7); ctx.textAlign = 'left';
     ctx.fillStyle = '#ff4d4d'; ctx.beginPath(); ctx.arc(W - 12, 12, 5, 0, Math.PI * 2); ctx.fill();
@@ -9963,7 +9973,7 @@ void loop() {
         <h4>Canlı kamera · ESP32-CAM <span id="syCamSt">—</span></h4>
         <canvas id="syCamCv" width="320" height="240" class="camcv" aria-label="ESP32-CAM simüle görüntü"></canvas>
         <div class="small">Görüntü <b>simüledir</b>: kamera kodu (<code>kedi_kamera.ino</code>) bu uygulamada çalışmaz. Gerçekte ESP32-CAM ana ESP32 ile aynı ağa bağlanır (v5: telefon hotspot’u; panel http://akillikulube.local); web panelindeki görüntü <code>:81/stream</code> adresinden gelir.</div>
-        <div class="ctrlrow"><button class="btn sm" id="syCamCode">Kamera kodunu göster</button><button class="btn sm" id="syCamWeb">Web panelinde aç</button></div>
+        <div class="ctrlrow"><button class="btn sm" id="syCamFlash">🔦 Flaş: KAPALI</button><button class="btn sm" id="syCamCode">Kamera kodunu göster</button><button class="btn sm" id="syCamWeb">Web panelinde aç</button></div>
       </div>
 
       <div class="sec" id="sysWater">
@@ -10027,6 +10037,7 @@ void loop() {
       on('syEat10', 'click', () => { const w = this.eng.world; const d = Math.min(10, w.foodG); w.foodG -= d; w.eatenG += d; });
       on('syLift', 'click', () => { const sc = s().scale; if (sc.bowlG > 0) { this._bowl = sc.bowlG; sc.bowlG = 0; this.app.toast('Kap tabladan kaldırıldı (tartı kap ağırlığı kadar eksi okur).', 'info'); } else { sc.bowlG = this._bowl || 120; this.app.toast('Kap tablaya geri kondu.', 'info'); } KMS.store.emit('settings'); });
       on('syCamCode', 'click', () => this.showCamCode());
+      on('syCamFlash', 'click', () => { this.eng.camFlash = !this.eng.camFlash; });
       on('syCamWeb', 'click', () => { this.app.showTab('browserPanel'); this.app.browser.navigate('http://' + this.host() + '/'); });
       on('syStop', 'click', () => this.req('/durdur'));
       on('syTare', 'click', () => this.req('/dara'));
@@ -10118,7 +10129,7 @@ void loop() {
       t('syTrue', eng.world.foodG.toFixed(1) + ' g');
       t('syAuto', fw ? (fw.oto != null ? 'Otomatik: ' + (fw.oto ? 'AÇIK — kap ' + fw.esik + ' g altına düşüp 5 s kalırsa ' + (fw.otoHedef != null ? fw.otoHedef : 50) + ' g’a doldurur' : 'KAPALI (manuel mod)') + (fw.gunluk != null ? ' · bugün verilen ' + fw.gunluk + ' g' : '') + (fw.hata || fw.mamaHata ? ' · HATA (sıfırlayın)' : '') : '') : 'Kod çalışınca otomatik besleme durumu burada görünür.');
       const cv = document.getElementById('syCamCv');
-      if (cv && !$('#sysCam').hidden && KMS.CamView && ts - (this._camT || 0) > 120) { this._camT = ts; KMS.CamView.draw(cv, eng, ts); const cs = eng.camStatus(); t('syCamSt', cs ? (cs.streaming ? 'yayında (sim)' : cs.msg) : '—'); }
+      if (cv && !$('#sysCam').hidden && KMS.CamView && ts - (this._camT || 0) > 120) { this._camT = ts; KMS.CamView.draw(cv, eng, ts); const cs = eng.camStatus(); t('syCamSt', cs ? (cs.streaming ? (cs.flash ? 'yayında · 💡 flaş açık' : 'yayında (sim)') : cs.msg) : '—'); const fb = $('#syCamFlash'); if (fb) { const fo = !!(cs && cs.flash); fb.textContent = fo ? '💡 Flaş: AÇIK' : '🔦 Flaş: KAPALI'; fb.classList.toggle('primary', fo); } }
       t('syMotor', eng.driver.status === 'enabled' ? (Math.abs(eng.motor.rpmF) > 1 ? eng.motor.rpmF.toFixed(0) + ' RPM' : 'EN açık') : eng.driver.status === 'disabled' ? 'EN kapalı' : eng.driver.status);
       t('syHopper', eng.world.hopperG.toFixed(0) + ' g');
       if (fw && fw.cal != null && document.activeElement !== $('#syCal') && !this._calSet) { $('#syCal').value = fw.cal; this._calSet = true; }

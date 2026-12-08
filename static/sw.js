@@ -33,7 +33,7 @@ self.addEventListener('fetch', (event) => {
   const dinamikYollar = [
     '/durum', '/api/', '/stream', '/kamera-ekrani', '/health',
     '/ekle', '/doldur', '/mod', '/ayar', '/dara', '/mamadur',
-    '/pompa', '/sudoldur', '/sudur', '/sifirla', '/durdur'
+    '/pompa', '/sudoldur', '/sudur', '/sifirla', '/durdur', '/flas'
   ];
   if (dinamikYollar.some((p) => url.pathname === p || url.pathname.startsWith(p))) {
     return;

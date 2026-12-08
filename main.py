@@ -404,6 +404,7 @@ class BulutDurum:
         self.sicaklik = None
         self.nem = None
         self.basinc = None
+        self.flas_acik = False
 
         self.son_ham_jpeg = None
         self.son_ham_id = 0
@@ -454,6 +455,7 @@ class BulutDurum:
                 self.sicaklik = d.get("sicaklik", self.sicaklik)
                 self.nem = d.get("nem", self.nem)
                 self.basinc = d.get("basinc", self.basinc)
+                self.flas_acik = bool(d.get("flas_acik", self.flas_acik))
                 self.wifi_ssid = str(d.get("wifi_ssid", self.wifi_ssid))
                 self.esp32_yerel_ip = str(d.get("esp32_yerel_ip", self.esp32_yerel_ip))
                 self.kamera_yerel_ip = str(d.get("kamera_yerel_ip", self.kamera_yerel_ip))
@@ -498,6 +500,7 @@ class BulutDurum:
                 "sicaklik": self.sicaklik,
                 "nem": self.nem,
                 "basinc": self.basinc,
+                "flas_acik": self.flas_acik,
                 "wifi_ssid": self.wifi_ssid,
                 "esp32_yerel_ip": self.esp32_yerel_ip,
                 "kamera_yerel_ip": self.kamera_yerel_ip,
@@ -767,14 +770,20 @@ async def cihaz_kamera_karesi_al(request: Request, k: str = Query(default="")):
     if not jpg or len(jpg) < 350 or not jpg.startswith(b"\xff\xd8"):
         return {"ok": False}
     simdi = time.time()
+    yerel_flas = request.headers.get("X-Kamera-Flas-Yerel")
     with durum.lock:
         durum.son_ham_jpeg = jpg
         durum.son_ham_id += 1
         durum.son_kamera_t = simdi
         if request.headers.get("X-Kamera-IP"):
             durum.kamera_yerel_ip = request.headers.get("X-Kamera-IP", "")
+        if yerel_flas in ("0", "1"):
+            durum.flas_acik = yerel_flas == "1"
+        aktif_flas = durum.flas_acik
+    if yerel_flas in ("0", "1"):
+        durum.diske_kaydet(zorla=True)
     durum.kareyi_diske_yedekle(jpg)
-    return {"ok": True, "kedi": durum.kedi_tespit}
+    return {"ok": True, "kedi": durum.kedi_tespit, "flas": aktif_flas}
 
 
 @app.get("/durum")
@@ -812,6 +821,7 @@ def durum_getir(request: Request):
             "sicaklik": durum.sicaklik,
             "nem": durum.nem,
             "basinc": durum.basinc,
+            "flas": durum.flas_acik,
             "kamera": "/kamera-ekrani",
             "wifi": {
                 "ssid": durum.wifi_ssid,
@@ -944,6 +954,20 @@ def uzaktan_sudur():
 def uzaktan_sifirla():
     durum.komut_ekle("/sifirla")
     return Response("Hatalar sıfırlandı.")
+
+
+@app.get("/flas")
+@app.post("/flas")
+def uzaktan_kamera_flasi(ac: Optional[int] = Query(default=None)):
+    with durum.lock:
+        durum.flas_acik = (not durum.flas_acik) if ac is None else bool(ac)
+        yeni = durum.flas_acik
+    durum.diske_kaydet(zorla=True)
+    return {
+        "ok": True,
+        "flas": yeni,
+        "mesaj": "💡 ESP32-CAM flaşı AÇILDI" if yeni else "🔦 ESP32-CAM flaşı KAPATILDI",
+    }
 
 
 @app.get("/durdur")
