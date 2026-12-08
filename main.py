@@ -13,12 +13,10 @@ Roboflow Serverless API kullanır:
 
 import base64
 import io
-import json
 import os
 import threading
 import time
 import urllib.request
-import zipfile
 from collections import deque
 from datetime import datetime
 from typing import Optional
@@ -27,21 +25,19 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 import requests
-from fastapi import FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from PIL import Image, ImageDraw
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODELS_DIR = os.path.join(BASE_DIR, "models")
 TMP_DIR = "/tmp/akilli_kulube" if os.name != "nt" else os.path.join(BASE_DIR, "tmp_veri")
-UPLOADED_ONNX = os.path.join(TMP_DIR, "uploaded_best.onnx")
 DEFAULT_ONNX = os.path.join(TMP_DIR, "yolov8n.onnx")
-DATASET_DIR = os.path.join(TMP_DIR, "veri_seti")
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 os.makedirs(MODELS_DIR, exist_ok=True)
-os.makedirs(DATASET_DIR, exist_ok=True)
+os.makedirs(TMP_DIR, exist_ok=True)
 
 CIHAZ_ANAHTARI = os.environ.get("CIHAZ_ANAHTARI", "akillikulube2026")
 KEDI_ETIKETLERI = {"cat", "kedi", "cat_eating", "kedi_yiyor", "eating", "pet", "kitty", "kedi-yiyor"}
@@ -62,17 +58,16 @@ class AkilliYoloMotoru:
         self.siniflar = {}
         self.model_adi = "Hazırlanıyor..."
 
-        # Opsiyonel Roboflow API bilgileri (arayüzden veya ortam değişkeninden verilebilir)
+        # Opsiyonel sunucu tarafı Roboflow API bilgileri (sadece ortam değişkeninden verilebilir)
         self.rf_api_key = os.environ.get("ROBOFLOW_API_KEY", "").strip()
         self.rf_model_id = os.environ.get("ROBOFLOW_MODEL_ID", "").strip()  # Örn: kedi-tespiti/1
 
         threading.Thread(target=self.yukle, daemon=True).start()
 
     def yukle(self):
-        # 1) Önce yüklenen veya models/ içindeki özel Roboflow ONNX modeline bak
+        # 1) Önce models/ içindeki özel ONNX modeline bak
         adaylar = [
-            (UPLOADED_ONNX, True, "Roboflow Özel Model (Yüklenen best.onnx)"),
-            (os.path.join(MODELS_DIR, "best.onnx"), True, "Roboflow Özel Model (models/best.onnx)"),
+            (os.path.join(MODELS_DIR, "best.onnx"), True, "Özel Kedi Modeli (models/best.onnx)"),
         ]
 
         # 2) Özel model henüz yoksa hafif yolov8n.onnx indir (~12 MB)
@@ -264,10 +259,7 @@ class BulutDurum:
         self.kedi_guven = 0.0
         self.algilanan_kutular = []
         self.son_kedi_t = 0.0
-        self.conf_esigi = 0.35
-
-        self.oto_veri_kayit = False
-        self.son_veri_kayit_t = 0.0
+        self.conf_esigi = float(os.environ.get("AI_CONF_ESIGI", "0.35"))
 
         self.son_bildirim_t = 0.0
         self.bildirim_sayaci = 0
@@ -293,26 +285,6 @@ class BulutDurum:
     def komut_ekle(self, komut_yolu: str):
         with self.lock:
             self.komut_kuyrugu.append(komut_yolu)
-
-    def veri_seti_sayisi(self):
-        try:
-            return len([f for f in os.listdir(DATASET_DIR) if f.endswith(".jpg")])
-        except Exception:
-            return 0
-
-    def kareyi_veri_setine_kaydet(self, jpg_bytes: bytes) -> Optional[str]:
-        if not jpg_bytes or len(jpg_bytes) < 400:
-            return None
-        mevcutlar = sorted([f for f in os.listdir(DATASET_DIR) if f.endswith(".jpg")])
-        if len(mevcutlar) >= 250:
-            try:
-                os.remove(os.path.join(DATASET_DIR, mevcutlar[0]))
-            except Exception:
-                pass
-        ad = datetime.now().strftime("esp32cam_%Y%m%d_%H%M%S_%f")[:-3] + ".jpg"
-        with open(os.path.join(DATASET_DIR, ad), "wb") as f:
-            f.write(jpg_bytes)
-        return ad
 
 
 durum = BulutDurum()
@@ -494,18 +466,12 @@ async def cihaz_kamera_karesi_al(request: Request, k: str = Query(default="")):
     if not jpg or len(jpg) < 350 or not jpg.startswith(b"\xff\xd8"):
         return {"ok": False}
     simdi = time.time()
-    oto_kaydet = False
     with durum.lock:
         durum.son_ham_jpeg = jpg
         durum.son_ham_id += 1
         durum.son_kamera_t = simdi
         if request.headers.get("X-Kamera-IP"):
             durum.kamera_yerel_ip = request.headers.get("X-Kamera-IP", "")
-        if durum.oto_veri_kayit and (simdi - durum.son_veri_kayit_t >= 2.0):
-            durum.son_veri_kayit_t = simdi
-            oto_kaydet = True
-    if oto_kaydet:
-        durum.kareyi_veri_setine_kaydet(jpg)
     return {"ok": True, "kedi": durum.kedi_tespit}
 
 
@@ -564,10 +530,6 @@ def durum_getir():
                     if durum.kedi_tespit
                     else ("🟢 Uzaktan Canlı Yayın Aktif — AI İzliyor" if kam_aktif else "☁️ Bulut Sunucusu Hazır — ESP32-CAM Bekleniyor")
                 ),
-            },
-            "roboflow": {
-                "kayitliKareSayisi": durum.veri_seti_sayisi(),
-                "otoKayitAktif": durum.oto_veri_kayit,
             },
             "bildirimler": durum.bildirimler[:20],
             "sonBildirimId": durum.bildirim_sayaci,
@@ -680,74 +642,6 @@ def uzaktan_sifirla():
 def uzaktan_acil_durdur():
     durum.komut_ekle("/durdur")
     return Response("🛑 ACİL DURDUR komutu evdeki ESP32'ye gönderildi!")
-
-
-@app.post("/api/roboflow/kare-kaydet")
-@app.get("/api/roboflow/kare-kaydet")
-def roboflow_tek_kare_kaydet():
-    with durum.lock:
-        kare = durum.son_ham_jpeg
-    if not kare:
-        return JSONResponse({"ok": False, "mesaj": "Henüz ESP32-CAM'den görüntü gelmedi!"}, status_code=400)
-    ad = durum.kareyi_veri_setine_kaydet(kare)
-    return {"ok": True, "dosya": ad, "toplam": durum.veri_seti_sayisi(), "mesaj": f"Eğitim karesi kaydedildi ({durum.veri_seti_sayisi()} adet)"}
-
-
-@app.get("/api/roboflow/oto-kayit")
-def roboflow_oto_kayit(aktif: int = 1):
-    with durum.lock:
-        durum.oto_veri_kayit = bool(aktif)
-    return {"ok": True, "otoKayitAktif": durum.oto_veri_kayit, "mesaj": "Otomatik kayıt BAŞLADI" if durum.oto_veri_kayit else "Otomatik kayıt DURDURULDU"}
-
-
-@app.get("/api/roboflow/indir.zip")
-def roboflow_zip_indir():
-    dosyalar = sorted([f for f in os.listdir(DATASET_DIR) if f.endswith(".jpg")])
-    if not dosyalar:
-        return Response("Henüz kaydedilmiş fotoğraf yok!", status_code=404)
-    mem = io.BytesIO()
-    with zipfile.ZipFile(mem, "w", zipfile.ZIP_DEFLATED) as zf:
-        for f in dosyalar:
-            zf.write(os.path.join(DATASET_DIR, f), f)
-    mem.seek(0)
-    return Response(content=mem.getvalue(), media_type="application/zip", headers={"Content-Disposition": "attachment; filename=esp32cam_roboflow_veriseti.zip"})
-
-
-@app.get("/api/roboflow/temizle")
-def roboflow_temizle():
-    for f in os.listdir(DATASET_DIR):
-        if f.endswith(".jpg"):
-            try:
-                os.remove(os.path.join(DATASET_DIR, f))
-            except Exception:
-                pass
-    return {"ok": True, "toplam": 0, "mesaj": "Fotoğraflar temizlendi."}
-
-
-@app.post("/api/model/yukle")
-async def ozel_onnx_yukle(file: UploadFile = File(...), conf: float = Query(default=0.35)):
-    if not file.filename or not file.filename.endswith(".onnx"):
-        return JSONResponse({"ok": False, "mesaj": "Lütfen Colab'dan indirdiğiniz .onnx (best.onnx) dosyasını seçin!"}, status_code=400)
-    with open(UPLOADED_ONNX, "wb") as f:
-        f.write(await file.read())
-    with durum.lock:
-        durum.conf_esigi = max(0.15, min(0.85, conf))
-    ai.yukle()
-    return {"ok": True, "model": ai.model_adi, "mesaj": f"Yeni Roboflow ONNX modeli aktif edildi: {ai.model_adi}"}
-
-
-@app.get("/api/model/roboflow-api")
-def roboflow_api_bagla(apiKey: str = "", modelId: str = ""):
-    ai.rf_api_key = apiKey.strip()
-    ai.rf_model_id = modelId.strip()
-    return {"ok": True, "mesaj": f"Roboflow API ayarlandı: {ai.rf_model_id}" if ai.rf_model_id else "Yerel ONNX modeline dönüldü."}
-
-
-@app.get("/api/model/esik")
-def model_guven_esigi_ayarla(conf: float = 0.35):
-    with durum.lock:
-        durum.conf_esigi = max(0.10, min(0.90, conf))
-    return {"ok": True, "confEsigi": durum.conf_esigi}
 
 
 @app.get("/")

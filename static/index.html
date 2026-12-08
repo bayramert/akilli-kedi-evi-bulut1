@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="Kedi Evi" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/manifest.json" />
-  <title>Akıllı Kedi Evi v10 — Bulut & Roboflow Kontrol</title>
+  <title>Akıllı Kedi Evi v10 — Bulut Kontrol</title>
   <style>
     :root {
       --bg: #0b1120; --card: #151f32; --card-2: #1e293b; --border: #2a3950;
@@ -110,7 +110,7 @@
     .wifi-item { cursor: pointer; }
     .notif-item { background: var(--card-2); border: 1px solid var(--border); border-left: 4px solid var(--green); border-radius: 12px; padding: 10px 12px; }
 
-    .bottom-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 460px; background: rgba(15,23,42,0.96); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(5, 1fr); padding: 7px 4px 10px; z-index: 90; }
+    .bottom-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 460px; background: rgba(15,23,42,0.96); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(4, 1fr); padding: 7px 4px 10px; z-index: 90; }
     .nav-btn { background: transparent; border: none; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; cursor: pointer; padding: 5px 2px; border-radius: 10px; }
     .nav-btn.active { color: #818cf8; background: rgba(99,102,241,0.14); }
   </style>
@@ -144,7 +144,7 @@
       <section id="tab-home" class="tab-page active">
         <div class="card">
           <div class="card-header">
-            <div class="card-title">📷 Uzaktan Canlı Kamera & Roboflow AI</div>
+            <div class="card-title">📷 Uzaktan Canlı Kamera</div>
             <span id="yoloBadge" class="badge cyan">Bulut Aktif</span>
           </div>
 
@@ -155,7 +155,7 @@
 
           <div id="yoloBar" class="yolo-bar">
             <span id="yoloText">Bulut sunucusu hazır — ESP32 bekleniyor</span>
-            <span id="yoloConf" style="font-size:11px;color:var(--muted);">YOLOv8</span>
+            <span id="yoloConf" style="font-size:11px;color:var(--muted);">AI Aktif</span>
           </div>
 
           <button id="pwaInstallBtn" onclick="uygulamayiTelefonaKur()" class="btn green full" style="margin-top:10px;display:none;">
@@ -176,16 +176,10 @@
             <div id="homeWaterSub" class="stat-sub">ALT / ÜST / DEPO</div>
           </div>
 
-          <div class="stat-box">
+          <div class="stat-box" style="grid-column:1 / -1;">
             <div class="stat-label">🌡️ Kulübe Ortamı</div>
             <div class="stat-val" style="font-size:19px;"><span id="homeTemp">-</span> °C</div>
             <div class="stat-sub">Nem: %<span id="homeHum">-</span> • <span id="homePres">-</span> hPa</div>
-          </div>
-
-          <div class="stat-box" onclick="sekmeAc('ai')" style="cursor:pointer;">
-            <div class="stat-label">🤖 Aktif AI Modeli</div>
-            <div id="homeAiVal" class="stat-val" style="font-size:14px;color:#34d399;margin-top:4px;">YOLOv8</div>
-            <div id="homeAiSub" class="stat-sub">Roboflow Stüdyosu &rarr;</div>
           </div>
         </div>
 
@@ -300,59 +294,7 @@
         </div>
       </section>
 
-      <!-- ==================== SEKME 4: ROBOFLOW & ÖZEL YOLOv8 STÜDYOSU ==================== -->
-      <section id="tab-ai" class="tab-page">
-        <!-- 1. Eğitim Verisi Toplama Kartı -->
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title">📸 1. Adım: Roboflow Eğitim Verisi Topla</div>
-            <span class="badge cyan"><span id="rfCount">0</span> Kare</span>
-          </div>
-          <div class="rule-box">
-            Kendi <b>ESP32-CAM</b> açınızdan 50–100 kare fotoğraf çekip ZIP olarak indirin, <b>Roboflow</b>'da etiketleyip Google Colab dosyamızla eğitin (%98+ doğruluk sağlar!).
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-            <button onclick="rfTekKare()" class="btn primary">📸 Tek Kare Kaydet</button>
-            <button id="btnOtoRf" onclick="rfOtoDegistir()" class="btn ghost">🎥 Oto Kayıt (2 sn)</button>
-          </div>
-          <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;">
-            <a href="/api/roboflow/indir.zip" class="btn green">📦 Fotoğrafları ZIP İndir</a>
-            <button onclick="rfTemizle()" class="btn red">🗑️ Sil</button>
-          </div>
-        </div>
-
-        <!-- 2. Eğitilen best.onnx Modelini veya Roboflow API Yükleme Kartı -->
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title">🧠 2. Adım: Roboflow Modelini Bağla</div>
-            <span id="aiModelBadge" class="badge green">Aktif</span>
-          </div>
-          <div id="aiModelDesc" style="font-size:12px;color:var(--muted);margin-bottom:10px;">Model bilgisi yükleniyor...</div>
-
-          <div class="form-group">
-            <div class="form-label"><span>Yöntem A: Colab Çıktısı 'best.onnx' Yükle (Sınırsız)</span></div>
-            <input id="ptFileInput" type="file" accept=".onnx" class="text-input" style="padding:8px;" />
-          </div>
-          <button onclick="modelYukle()" class="btn full green" style="margin-bottom:12px;">📤 'best.onnx' Modelini Yükle & Aktif Et</button>
-
-          <div class="form-group">
-            <div class="form-label"><span>Yöntem B: Doğrudan Roboflow API Key + Model ID</span></div>
-            <input id="rfKeyInput" type="password" class="text-input" placeholder="Roboflow Private API Key" style="margin-bottom:6px;" />
-            <input id="rfModelInput" type="text" class="text-input" placeholder="Proje/Versiyon (örn: kedi-tespit/1)" />
-          </div>
-          <button onclick="rfApiKaydet()" class="btn full ghost" style="margin-bottom:12px;">🔗 Roboflow API Bağla</button>
-
-          <div class="form-group">
-            <div class="form-label">
-              <span>Algılama Güven Eşiği (Confidence)</span>
-              <span id="confLabel">%35</span>
-            </div>
-            <input id="confRange" type="range" min="15" max="85" value="35" style="width:100%;" oninput="esikGuncelle(this.value)" />
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== SEKME 5: İLK WI-FI + BULUT EŞLEŞTİRME ==================== -->
+      <!-- ==================== SEKME 4: İLK WI-FI + BULUT EŞLEŞTİRME ==================== -->
       <section id="tab-wifi" class="tab-page">
         <div class="card">
           <div class="card-header">
@@ -403,7 +345,6 @@
       <button id="nav-home" class="nav-btn active" onclick="sekmeAc('home')"><span>📷</span><span>Kamera</span></button>
       <button id="nav-food" class="nav-btn" onclick="sekmeAc('food')"><span>🥣</span><span>Mama</span></button>
       <button id="nav-water" class="nav-btn" onclick="sekmeAc('water')"><span>💧</span><span>Su</span></button>
-      <button id="nav-ai" class="nav-btn" onclick="sekmeAc('ai')"><span>🤖</span><span>Roboflow AI</span></button>
       <button id="nav-wifi" class="nav-btn" onclick="sekmeAc('wifi')"><span>📶</span><span>Kurulum</span></button>
     </nav>
   </div>
@@ -411,7 +352,6 @@
   <script>
     let sonDurum = null;
     let sonBildirimId = 0;
-    let otoRfAktif = false;
     let pwaPrompt = null;
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -504,24 +444,12 @@
 
         if (j.yolo) {
           document.getElementById("yoloText").textContent = j.yolo.durumMetni;
-          document.getElementById("yoloConf").textContent = j.yolo.kediTespit ? `%${j.yolo.guven}` : (j.yolo.ozelModel ? "Roboflow best.pt" : "YOLOv8");
+          document.getElementById("yoloConf").textContent = j.yolo.kediTespit ? `%${j.yolo.guven}` : "AI Aktif";
           document.getElementById("yoloBar").classList.toggle("detected", Boolean(j.yolo.kediTespit));
           const yb = document.getElementById("yoloBadge");
           if (j.yolo.kediTespit) { yb.className = "badge green"; yb.textContent = `🐱 KEDİ (%${j.yolo.guven})`; }
           else if (j.yolo.kameraBagli) { yb.className = "badge cyan"; yb.textContent = "Uzaktan Canlı"; }
           else { yb.className = "badge amber"; yb.textContent = "Kamera Bekleniyor"; }
-
-          document.getElementById("homeAiVal").textContent = j.yolo.ozelModel ? "Roboflow best.pt" : "Standart YOLOv8";
-          document.getElementById("aiModelDesc").textContent = j.yolo.model;
-          document.getElementById("aiModelBadge").textContent = j.yolo.ozelModel ? "Özel Model Aktif" : "best.pt Bekleniyor";
-        }
-
-        if (j.roboflow) {
-          document.getElementById("rfCount").textContent = j.roboflow.kayitliKareSayisi;
-          otoRfAktif = j.roboflow.otoKayitAktif;
-          const rfBtn = document.getElementById("btnOtoRf");
-          rfBtn.className = otoRfAktif ? "btn amber" : "btn ghost";
-          rfBtn.textContent = otoRfAktif ? "⏹️ Oto Kaydı Durdur" : "🎥 Oto Kayıt (2 sn)";
         }
 
         const gram = Math.max(0, Number(j.gram || 0));
@@ -598,53 +526,6 @@
         const t = await r.text();
         ustBildirim(r.ok ? "Bulut Komutu İletildi" : "Uyarı", t, r.ok ? "☁️" : "⚠️", !r.ok);
       } catch (e) {}
-    }
-
-    // Roboflow Veri Toplama & Model Yükleme
-    async function rfTekKare() {
-      const r = await fetch("/api/roboflow/kare-kaydet");
-      const j = await r.json();
-      ustBildirim(j.ok ? "📸 Kare Kaydedildi" : "Uyarı", j.mesaj, j.ok ? "📸" : "⚠️", !j.ok);
-      durumGuncelle();
-    }
-    async function rfOtoDegistir() {
-      const r = await fetch(`/api/roboflow/oto-kayit?aktif=${otoRfAktif ? 0 : 1}`);
-      const j = await r.json();
-      ustBildirim("Roboflow Veri Kaydı", j.mesaj, "🎥", false);
-      durumGuncelle();
-    }
-    async function rfTemizle() {
-      const r = await fetch("/api/roboflow/temizle");
-      const j = await r.json();
-      ustBildirim("Temizlendi", j.mesaj, "🗑️", false);
-      durumGuncelle();
-    }
-    async function esikGuncelle(val) {
-      document.getElementById("confLabel").textContent = "%" + val;
-      await fetch(`/api/model/esik?conf=${Number(val) / 100}`);
-    }
-    async function modelYukle() {
-      const inp = document.getElementById("ptFileInput");
-      if (!inp.files || !inp.files[0]) {
-        ustBildirim("Dosya Seçilmedi", "Lütfen Colab'dan indirdiğiniz best.onnx dosyasını seçin.", "⚠️", true);
-        return;
-      }
-      const fd = new FormData();
-      fd.append("file", inp.files[0]);
-      const conf = Number(document.getElementById("confRange").value) / 100;
-      ustBildirim("Yükleniyor...", "Özel best.onnx modeliniz bulut sunucusuna yükleniyor...", "⏳", false);
-      const r = await fetch(`/api/model/yukle?conf=${conf}`, { method: "POST", body: fd });
-      const j = await r.json();
-      ustBildirim(j.ok ? "🧠 Özel Model Aktif!" : "Yükleme Hatası", j.mesaj, j.ok ? "✅" : "⚠️", !j.ok);
-      durumGuncelle();
-    }
-    async function rfApiKaydet() {
-      const k = document.getElementById("rfKeyInput").value.trim();
-      const m = document.getElementById("rfModelInput").value.trim();
-      const r = await fetch(`/api/model/roboflow-api?apiKey=${encodeURIComponent(k)}&modelId=${encodeURIComponent(m)}`);
-      const j = await r.json();
-      ustBildirim("Roboflow API", j.mesaj, "✅", false);
-      durumGuncelle();
     }
 
     // Doğrudan ESP32 Kurulum AP (192.168.4.1) ile İlk Eşleştirme
