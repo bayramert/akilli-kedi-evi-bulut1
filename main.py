@@ -419,6 +419,8 @@ class BulutDurum:
         self.conf_esigi = float(os.environ.get("AI_CONF_ESIGI", "0.35"))
 
         self.son_bildirim_t = 0.0
+        self.ardisik_bildirim_sayisi = 0
+        self.bildirim_timeout_bitis_t = 0.0
         self.bildirim_sayaci = 0
         self.bildirimler = []
 
@@ -456,6 +458,9 @@ class BulutDurum:
                 self.esp32_yerel_ip = str(d.get("esp32_yerel_ip", self.esp32_yerel_ip))
                 self.kamera_yerel_ip = str(d.get("kamera_yerel_ip", self.kamera_yerel_ip))
                 self.bildirim_sayaci = int(d.get("bildirim_sayaci", self.bildirim_sayaci))
+                self.son_bildirim_t = float(d.get("son_bildirim_t", self.son_bildirim_t))
+                self.ardisik_bildirim_sayisi = int(d.get("ardisik_bildirim_sayisi", self.ardisik_bildirim_sayisi))
+                self.bildirim_timeout_bitis_t = float(d.get("bildirim_timeout_bitis_t", self.bildirim_timeout_bitis_t))
                 if isinstance(d.get("bildirimler"), list):
                     self.bildirimler = d["bildirimler"][:40]
                 if not self.public_url and d.get("public_url"):
@@ -497,6 +502,9 @@ class BulutDurum:
                 "esp32_yerel_ip": self.esp32_yerel_ip,
                 "kamera_yerel_ip": self.kamera_yerel_ip,
                 "bildirim_sayaci": self.bildirim_sayaci,
+                "son_bildirim_t": self.son_bildirim_t,
+                "ardisik_bildirim_sayisi": self.ardisik_bildirim_sayisi,
+                "bildirim_timeout_bitis_t": self.bildirim_timeout_bitis_t,
                 "bildirimler": self.bildirimler[:40],
                 "public_url": self.public_url,
             }
@@ -619,10 +627,26 @@ def arka_plan_yolo_iscisi():
                     durum.kedi_tespit = True
                     durum.kedi_guven = en_yuksek
                     durum.son_kedi_t = simdi
-                    if not onceki or (simdi - durum.son_bildirim_t > 20.0):
-                        if simdi - durum.son_bildirim_t > 5.0:
+
+                    # En fazla üst üste 2 bildirim; 2. bildirimden sonra 5 dakika (300 sn) bildirim kilidi (timeout)
+                    if simdi >= durum.bildirim_timeout_bitis_t:
+                        if durum.bildirim_timeout_bitis_t > 0.0 or (
+                            durum.ardisik_bildirim_sayisi > 0 and (simdi - durum.son_bildirim_t >= 300.0)
+                        ):
+                            durum.bildirim_timeout_bitis_t = 0.0
+                            durum.ardisik_bildirim_sayisi = 0
+
+                        if durum.ardisik_bildirim_sayisi == 0:
+                            durum.ardisik_bildirim_sayisi = 1
                             durum.son_bildirim_t = simdi
                             bildirim_at = True
+                        elif durum.ardisik_bildirim_sayisi == 1:
+                            bekleme_suresi = 5.0 if not onceki else 12.0
+                            if simdi - durum.son_bildirim_t >= bekleme_suresi:
+                                durum.ardisik_bildirim_sayisi = 2
+                                durum.son_bildirim_t = simdi
+                                durum.bildirim_timeout_bitis_t = simdi + 300.0
+                                bildirim_at = True
                 else:
                     if simdi - durum.son_kedi_t > 1.0:
                         durum.kedi_tespit = False
