@@ -13,6 +13,7 @@ Roboflow Serverless API kullanır:
 
 import base64
 import io
+import json
 import os
 import threading
 import time
@@ -30,14 +31,30 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from PIL import Image, ImageDraw
 
+try:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from pywebpush import WebPushException, webpush
+
+    WEBPUSH_DESTEGI = True
+except Exception as _wp_err:
+    print(f"[PUSH UYARI] pywebpush yüklenemedi: {_wp_err}")
+    WEBPUSH_DESTEGI = False
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODELS_DIR = os.path.join(BASE_DIR, "models")
 TMP_DIR = "/tmp/akilli_kulube" if os.name != "nt" else os.path.join(BASE_DIR, "tmp_veri")
+VERI_DIR = "/data/akilli_kulube" if (os.name != "nt" and os.path.isdir("/data") and os.access("/data", os.W_OK)) else os.path.join(BASE_DIR, "veri")
+DURUM_DOSYASI = os.path.join(VERI_DIR, "durum_kayit.json")
+SON_KARE_DOSYASI = os.path.join(VERI_DIR, "son_kare.jpg")
+VAPID_DOSYASI = os.path.join(VERI_DIR, "vapid_anahtarlar.json")
+ABONE_DOSYASI = os.path.join(VERI_DIR, "push_abonelikler.json")
 DEFAULT_ONNX = os.path.join(TMP_DIR, "yolov8n.onnx")
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(TMP_DIR, exist_ok=True)
+os.makedirs(VERI_DIR, exist_ok=True)
 
 CIHAZ_ANAHTARI = os.environ.get("CIHAZ_ANAHTARI", "akillikulube2026")
 KEDI_ETIKETLERI = {"cat", "cats", "kedi", "cat_eating", "kedi_yiyor", "eating", "pet", "kitty", "kedi-yiyor"}
@@ -217,6 +234,143 @@ class AkilliYoloMotoru:
 ai = AkilliYoloMotoru()
 
 
+class WebPushServisi:
+    """Uygulama kapalıyken bile telefon/tarayıcıya arka plan bildirimi gönderen VAPID Web Push motoru."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.private_key = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+        self.public_key = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+        self.abonelikler = []
+        self._anahtarlari_hazirla()
+        self._abonelikleri_yukle()
+
+    def _anahtarlari_hazirla(self):
+        if self.private_key and self.public_key:
+            return
+        if os.path.isfile(VAPID_DOSYASI):
+            try:
+                veri = json.loads(open(VAPID_DOSYASI, "r", encoding="utf-8").read())
+                self.private_key = veri.get("privateKey", "")
+                self.public_key = veri.get("publicKey", "")
+                if self.private_key and self.public_key:
+                    return
+            except Exception:
+                pass
+
+        if not WEBPUSH_DESTEGI:
+            return
+
+        try:
+            priv = ec.generate_private_key(ec.SECP256R1())
+            raw_priv = priv.private_numbers().private_value.to_bytes(32, "big")
+            raw_pub = priv.public_key().public_bytes(
+                serialization.Encoding.X962,
+                serialization.PublicFormat.UncompressedPoint,
+            )
+            b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+            self.private_key = b64u(raw_priv)
+            self.public_key = b64u(raw_pub)
+            tmp = VAPID_DOSYASI + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"privateKey": self.private_key, "publicKey": self.public_key}, f)
+            os.replace(tmp, VAPID_DOSYASI)
+        except Exception as e:
+            print(f"[PUSH HATA] VAPID anahtarı üretilemedi: {e}")
+
+    def _abonelikleri_yukle(self):
+        if not os.path.isfile(ABONE_DOSYASI):
+            return
+        try:
+            veri = json.loads(open(ABONE_DOSYASI, "r", encoding="utf-8").read())
+            if isinstance(veri, list):
+                self.abonelikler = [a for a in veri if isinstance(a, dict) and a.get("endpoint")]
+        except Exception:
+            self.abonelikler = []
+
+    def _abonelikleri_kaydet_kilitli(self):
+        try:
+            tmp = ABONE_DOSYASI + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.abonelikler, f, ensure_ascii=False)
+            os.replace(tmp, ABONE_DOSYASI)
+        except Exception as e:
+            print(f"[PUSH HATA] Abonelik kaydı yazılamadı: {e}")
+
+    def abone_sayisi(self) -> int:
+        with self.lock:
+            return len(self.abonelikler)
+
+    def abone_ekle(self, sub: dict) -> bool:
+        ep = str(sub.get("endpoint", "")).strip()
+        keys = sub.get("keys") or {}
+        if not ep or not keys.get("p256dh") or not keys.get("auth"):
+            return False
+        kayit = {"endpoint": ep, "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]}}
+        with self.lock:
+            self.abonelikler = [a for a in self.abonelikler if a.get("endpoint") != ep]
+            self.abonelikler.append(kayit)
+            if len(self.abonelikler) > 50:
+                self.abonelikler = self.abonelikler[-50:]
+            self._abonelikleri_kaydet_kilitli()
+        return True
+
+    def abone_sil(self, endpoint: str):
+        ep = (endpoint or "").strip()
+        if not ep:
+            return
+        with self.lock:
+            onceki = len(self.abonelikler)
+            self.abonelikler = [a for a in self.abonelikler if a.get("endpoint") != ep]
+            if len(self.abonelikler) != onceki:
+                self._abonelikleri_kaydet_kilitli()
+
+    def _gonder_senkron(self, baslik: str, mesaj: str):
+        if not WEBPUSH_DESTEGI or not self.private_key:
+            return
+        with self.lock:
+            hedefler = list(self.abonelikler)
+        if not hedefler:
+            return
+
+        veri = json.dumps(
+            {
+                "title": baslik,
+                "body": mesaj,
+                "icon": "/icon-192.png",
+                "badge": "/icon-192.png",
+                "tag": "kedi-tespit",
+                "url": "/",
+            },
+            ensure_ascii=False,
+        )
+        silinecekler = []
+        for ab in hedefler:
+            try:
+                webpush(
+                    subscription_info=ab,
+                    data=veri,
+                    vapid_private_key=self.private_key,
+                    vapid_claims={"sub": "mailto:bildirim@akillikedievi.app"},
+                    timeout=6,
+                )
+            except WebPushException as ex:
+                kod = getattr(getattr(ex, "response", None), "status_code", 0)
+                if kod in (404, 410):
+                    silinecekler.append(ab.get("endpoint", ""))
+            except Exception as e:
+                print(f"[PUSH UYARI] Bildirim iletilemedi: {e}")
+
+        for ep in silinecekler:
+            self.abone_sil(ep)
+
+    def hepsine_gonder_async(self, baslik: str, mesaj: str):
+        threading.Thread(target=self._gonder_senkron, args=(baslik, mesaj), daemon=True).start()
+
+
+push_servisi = WebPushServisi()
+
+
 class BulutDurum:
     def __init__(self):
         self.lock = threading.Lock()
@@ -225,6 +379,7 @@ class BulutDurum:
         self.esp32_yerel_ip = ""
         self.kamera_yerel_ip = ""
         self.wifi_ssid = ""
+        self.public_url = self._varsayilan_public_url()
 
         self.komut_kuyrugu = deque(maxlen=25)
         self.kapasite = 100.0
@@ -254,6 +409,8 @@ class BulutDurum:
         self.son_ham_id = 0
         self.son_cizilmis_jpeg = None
         self.son_cizilmis_id = -1
+        self.son_kare_kayit_t = 0.0
+        self.son_disk_kayit_t = 0.0
 
         self.kedi_tespit = False
         self.kedi_guven = 0.0
@@ -264,6 +421,116 @@ class BulutDurum:
         self.son_bildirim_t = 0.0
         self.bildirim_sayaci = 0
         self.bildirimler = []
+
+        self.diskten_yukle()
+
+    def _varsayilan_public_url(self) -> str:
+        for env_ad in ("PUBLIC_URL", "RENDER_EXTERNAL_URL"):
+            deger = os.environ.get(env_ad, "").strip().rstrip("/")
+            if deger.startswith("http"):
+                return deger
+        hf_host = os.environ.get("SPACE_HOST", "").strip().rstrip("/")
+        if hf_host:
+            return hf_host if hf_host.startswith("http") else f"https://{hf_host}"
+        return ""
+
+    def diskten_yukle(self):
+        if os.path.isfile(DURUM_DOSYASI):
+            try:
+                d = json.loads(open(DURUM_DOSYASI, "r", encoding="utf-8").read())
+                self.gram = float(d.get("gram", self.gram))
+                self.hedef = float(d.get("hedef", self.hedef))
+                self.mama_durum = str(d.get("mama_durum", self.mama_durum))
+                self.oto_mod = bool(d.get("oto_mod", self.oto_mod))
+                self.oto_hedef = float(d.get("oto_hedef", self.oto_hedef))
+                self.oto_esik = float(d.get("oto_esik", self.oto_esik))
+                self.pompa_oto = bool(d.get("pompa_oto", self.pompa_oto))
+                self.su_durum = str(d.get("su_durum", self.su_durum))
+                self.alt_dusuk = bool(d.get("alt_dusuk", self.alt_dusuk))
+                self.ust_dolu = bool(d.get("ust_dolu", self.ust_dolu))
+                self.depo_bos = bool(d.get("depo_bos", self.depo_bos))
+                self.sicaklik = d.get("sicaklik", self.sicaklik)
+                self.nem = d.get("nem", self.nem)
+                self.basinc = d.get("basinc", self.basinc)
+                self.wifi_ssid = str(d.get("wifi_ssid", self.wifi_ssid))
+                self.esp32_yerel_ip = str(d.get("esp32_yerel_ip", self.esp32_yerel_ip))
+                self.kamera_yerel_ip = str(d.get("kamera_yerel_ip", self.kamera_yerel_ip))
+                self.bildirim_sayaci = int(d.get("bildirim_sayaci", self.bildirim_sayaci))
+                if isinstance(d.get("bildirimler"), list):
+                    self.bildirimler = d["bildirimler"][:40]
+                if not self.public_url and d.get("public_url"):
+                    self.public_url = str(d["public_url"]).rstrip("/")
+                print(f"[DURUM] Önceki oturum yüklendi (Mama: {self.gram:.1f}g, Bildirim: {len(self.bildirimler)} adet)")
+            except Exception as e:
+                print(f"[DURUM UYARI] Kayıt okunamadı: {e}")
+
+        if os.path.isfile(SON_KARE_DOSYASI):
+            try:
+                jpg = open(SON_KARE_DOSYASI, "rb").read()
+                if len(jpg) >= 350 and jpg.startswith(b"\xff\xd8"):
+                    self.son_ham_jpeg = jpg
+            except Exception:
+                pass
+
+    def diske_kaydet(self, zorla: bool = False):
+        simdi = time.time()
+        with self.lock:
+            if not zorla and (simdi - self.son_disk_kayit_t < 8.0):
+                return
+            self.son_disk_kayit_t = simdi
+            veri = {
+                "gram": round(self.gram, 2),
+                "hedef": round(self.hedef, 1),
+                "mama_durum": self.mama_durum,
+                "oto_mod": self.oto_mod,
+                "oto_hedef": round(self.oto_hedef, 1),
+                "oto_esik": round(self.oto_esik, 2),
+                "pompa_oto": self.pompa_oto,
+                "su_durum": self.su_durum,
+                "alt_dusuk": self.alt_dusuk,
+                "ust_dolu": self.ust_dolu,
+                "depo_bos": self.depo_bos,
+                "sicaklik": self.sicaklik,
+                "nem": self.nem,
+                "basinc": self.basinc,
+                "wifi_ssid": self.wifi_ssid,
+                "esp32_yerel_ip": self.esp32_yerel_ip,
+                "kamera_yerel_ip": self.kamera_yerel_ip,
+                "bildirim_sayaci": self.bildirim_sayaci,
+                "bildirimler": self.bildirimler[:40],
+                "public_url": self.public_url,
+            }
+        try:
+            tmp = DURUM_DOSYASI + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(veri, f, ensure_ascii=False)
+            os.replace(tmp, DURUM_DOSYASI)
+        except Exception as e:
+            print(f"[DURUM UYARI] Kayıt yazılamadı: {e}")
+
+    def kareyi_diske_yedekle(self, jpg: bytes):
+        simdi = time.time()
+        with self.lock:
+            if simdi - self.son_kare_kayit_t < 15.0:
+                return
+            self.son_kare_kayit_t = simdi
+        try:
+            tmp = SON_KARE_DOSYASI + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(jpg)
+            os.replace(tmp, SON_KARE_DOSYASI)
+        except Exception:
+            pass
+
+    def public_url_ogren(self, request: Request):
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip()
+        host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+        if proto == "https" and host and "localhost" not in host and "127.0.0.1" not in host:
+            aday = f"https://{host}".rstrip("/")
+            if aday != self.public_url:
+                with self.lock:
+                    self.public_url = aday
+                self.diske_kaydet(zorla=True)
 
     def bildirim_ekle(self, baslik, mesaj, tip="kedi", guven=None):
         with self.lock:
@@ -280,7 +547,9 @@ class BulutDurum:
             self.bildirimler.insert(0, kayit)
             if len(self.bildirimler) > 40:
                 self.bildirimler = self.bildirimler[:40]
-            return kayit
+        self.diske_kaydet(zorla=True)
+        push_servisi.hepsine_gonder_async(baslik, mesaj)
+        return kayit
 
     def komut_ekle(self, komut_yolu: str):
         with self.lock:
@@ -288,6 +557,21 @@ class BulutDurum:
 
 
 durum = BulutDurum()
+
+
+def arka_plan_uyanik_tutucu():
+    """Bulut sunucusunun uyku moduna (spin-down) geçmesini önleyen 7/24 keep-alive işçisi."""
+    while True:
+        time.sleep(240)
+        hedef = durum.public_url
+        if hedef and hedef.startswith("https://"):
+            try:
+                requests.get(f"{hedef}/health", timeout=8)
+            except Exception:
+                pass
+
+
+threading.Thread(target=arka_plan_uyanik_tutucu, daemon=True).start()
 
 
 def goruntu_clahe(rgb_arr):
@@ -350,9 +634,8 @@ def arka_plan_yolo_iscisi():
             if bildirim_at:
                 durum.bildirim_ekle(
                     baslik="🐱 Kamerada Kedi Algılandı!",
-                    mesaj=f"Kediniz kamerada tespit edildi (Doğruluk: %{int(en_yuksek * 100)}). Kaptaki mama: {durum.gram:.1f} g.",
+                    mesaj=f"Kediniz kamerada tespit edildi. Kaptaki mama: {durum.gram:.1f} g.",
                     tip="kedi",
-                    guven=en_yuksek,
                 )
         except Exception as e:
             print(f"[AI HATA] {e}")
@@ -372,8 +655,8 @@ def guncel_jpeg_uret() -> bytes:
         cizilmis = durum.son_cizilmis_jpeg
         cizilmis_id = durum.son_cizilmis_id
 
-    if ham and yas < 15.0:
-        if not kutular:
+    if ham and (yas < 15.0 or durum.son_kamera_t == 0.0):
+        if not kutular or yas >= 15.0:
             return ham
         if cizilmis and cizilmis_id == ham_id:
             return cizilmis
@@ -381,13 +664,8 @@ def guncel_jpeg_uret() -> bytes:
             img = Image.open(io.BytesIO(ham)).convert("RGB")
             d = ImageDraw.Draw(img)
             yesil = (34, 197, 94)
-            for (x1, y1, x2, y2, conf, _etiket_adi, _kedi_mi) in kutular:
+            for (x1, y1, x2, y2, _conf, _etiket_adi, _kedi_mi) in kutular:
                 d.rectangle([x1, y1, x2, y2], outline=yesil, width=3)
-                gosterim = f"KEDI %{int(conf * 100)}"
-                ey1 = y1 - 22 if y1 >= 22 else y1
-                kutu_en = max(96, len(gosterim) * 8 + 14)
-                d.rectangle([x1, ey1, x1 + kutu_en, ey1 + 22], fill=yesil)
-                d.text((x1 + 6, ey1 + 5), gosterim, fill=(5, 25, 12))
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=82)
             sonuc = buf.getvalue()
@@ -454,6 +732,7 @@ async def cihaz_telemetri_al(request: Request, k: str = Query(default="")):
             durum.esp32_yerel_ip = str(veri["ip"])
         bekleyen = list(durum.komut_kuyrugu)
         durum.komut_kuyrugu.clear()
+    durum.diske_kaydet(zorla=False)
     return {"ok": True, "komutlar": bekleyen}
 
 
@@ -470,12 +749,14 @@ async def cihaz_kamera_karesi_al(request: Request, k: str = Query(default="")):
         durum.son_kamera_t = simdi
         if request.headers.get("X-Kamera-IP"):
             durum.kamera_yerel_ip = request.headers.get("X-Kamera-IP", "")
+    durum.kareyi_diske_yedekle(jpg)
     return {"ok": True, "kedi": durum.kedi_tespit}
 
 
 @app.get("/durum")
 @app.get("/api/durum")
-def durum_getir():
+def durum_getir(request: Request):
+    durum.public_url_ogren(request)
     simdi = time.time()
     with durum.lock:
         esp_aktif = (simdi - durum.son_esp32_t) < 12.0
@@ -524,7 +805,7 @@ def durum_getir():
                 "kediTespit": durum.kedi_tespit,
                 "guven": round(durum.kedi_guven * 100, 1) if durum.kedi_tespit else 0,
                 "durumMetni": (
-                    f"🐱 KEDİ TESPİT EDİLDİ (%{int(durum.kedi_guven * 100)}) — Kediniz yemek yiyor!"
+                    "🐱 KEDİ TESPİT EDİLDİ — Kediniz yemek yiyor!"
                     if durum.kedi_tespit
                     else ("🟢 Uzaktan Canlı Yayın Aktif — AI İzliyor" if kam_aktif else "☁️ Bulut Sunucusu Hazır — ESP32-CAM Bekleniyor")
                 ),
@@ -584,6 +865,7 @@ def uzaktan_doldur(g: float = 50.0):
 def uzaktan_mod(m: str = "oto"):
     with durum.lock:
         durum.oto_mod = m == "oto"
+    durum.diske_kaydet(zorla=True)
     durum.komut_ekle(f"/mod?m={m}")
     return Response(f"Mod: {'OTOMATİK' if m == 'oto' else 'MANUEL'}")
 
@@ -596,6 +878,7 @@ def uzaktan_ayar(hedef: float = 50.0, esik: float = 1.0):
         durum.oto_hedef = hedef
         durum.oto_esik = esik
         durum.oto_mod = True
+    durum.diske_kaydet(zorla=True)
     durum.komut_ekle(f"/ayar?hedef={hedef}&esik={esik}")
     return Response(f"Kaydedildi: < {esik:.1f} g olunca {hedef:.0f} g'a tamamlanacak.")
 
@@ -614,6 +897,9 @@ def uzaktan_mamadur():
 
 @app.get("/pompa")
 def uzaktan_pompa(mod: str = "oto"):
+    with durum.lock:
+        durum.pompa_oto = mod != "kapat"
+    durum.diske_kaydet(zorla=True)
     durum.komut_ekle(f"/pompa?mod={mod}")
     return Response(f"Oto su: {'AÇIK' if mod != 'kapat' else 'KAPALI'}")
 
@@ -640,6 +926,38 @@ def uzaktan_sifirla():
 def uzaktan_acil_durdur():
     durum.komut_ekle("/durdur")
     return Response("🛑 ACİL DURDUR komutu evdeki ESP32'ye gönderildi!")
+
+
+@app.get("/api/push/vapid-public-key")
+def push_public_key_getir():
+    return {
+        "ok": bool(WEBPUSH_DESTEGI and push_servisi.public_key),
+        "publicKey": push_servisi.public_key,
+        "aboneSayisi": push_servisi.abone_sayisi(),
+    }
+
+
+@app.post("/api/push/abone-ol")
+async def push_abone_ol(request: Request):
+    veri = await request.json()
+    ok = push_servisi.abone_ekle(veri)
+    return {"ok": ok, "aboneSayisi": push_servisi.abone_sayisi()}
+
+
+@app.post("/api/push/abonelik-sil")
+async def push_abonelik_sil(request: Request):
+    veri = await request.json()
+    push_servisi.abone_sil(str(veri.get("endpoint", "")))
+    return {"ok": True, "aboneSayisi": push_servisi.abone_sayisi()}
+
+
+@app.post("/api/push/test")
+def push_test_bildirimi():
+    push_servisi.hepsine_gonder_async(
+        "🔔 Arka Plan Bildirimi Aktif!",
+        "Uygulama kapalıyken bile kediniz kamerada göründüğünde anında bildirim alacaksınız.",
+    )
+    return {"ok": True}
 
 
 @app.get("/")

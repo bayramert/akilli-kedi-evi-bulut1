@@ -186,6 +186,7 @@
         <div class="card">
           <div class="card-header">
             <div class="card-title">🔔 Son Kedi & Sistem Bildirimleri</div>
+            <button id="btnPushDurum" onclick="arkaPlanPushKur(true)" class="badge cyan" style="cursor:pointer;">🔔 Arka Plan Aç</button>
           </div>
           <div id="notifContainer" class="notif-list">
             <div style="color:var(--muted);font-size:12px;">Kedi algılandığında bildirimler burada listelenir.</div>
@@ -353,10 +354,93 @@
     let sonDurum = null;
     let sonBildirimId = null;
     let pwaPrompt = null;
+    let swKaydi = null;
+    let kameraYenileFn = null;
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").then((reg) => {
+        swKaydi = reg;
+        arkaPlanPushKur(false);
+      }).catch(() => {});
+    }
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+      return outputArray;
+    }
+
+    function pushRozetGuncelle(aktif, metin) {
+      const btn = document.getElementById("btnPushDurum");
+      if (!btn) return;
+      btn.className = aktif ? "badge green" : "badge cyan";
+      btn.textContent = metin || (aktif ? "🟢 Arka Plan Aktif" : "🔔 Arka Plan Aç");
+    }
+
+    async function arkaPlanPushKur(kullaniciTetikledi = false) {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        if (kullaniciTetikledi && isIos && !isStandalone) {
+          alert("📲 iPhone'da arka plan bildirimleri için önce uygulamayı Safari Paylaş menüsünden 'Ana Ekrana Ekle' ile kurun, ardından bu butona basın.");
+        }
+        return;
+      }
+
+      if (Notification.permission === "denied") {
+        pushRozetGuncelle(false, "🔕 İzin Kapalı");
+        if (kullaniciTetikledi) {
+          ustBildirim("Bildirim İzni Engelli", "Tarayıcı site ayarlarından Bildirim iznini 'İzin Ver' yapın.", "⚠️", true);
+        }
+        return;
+      }
+
+      if (Notification.permission === "default") {
+        if (!kullaniciTetikledi) {
+          pushRozetGuncelle(false, "🔔 Arka Plan Aç");
+          return;
+        }
+        const izin = await Notification.requestPermission();
+        if (izin !== "granted") {
+          pushRozetGuncelle(false, "🔔 Arka Plan Aç");
+          return;
+        }
+      }
+
+      try {
+        const reg = swKaydi || (await navigator.serviceWorker.ready);
+        swKaydi = reg;
+        const kr = await fetch("/api/push/vapid-public-key");
+        const kj = await kr.json();
+        if (!kj.ok || !kj.publicKey) return;
+
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(kj.publicKey)
+          });
+        }
+
+        await fetch("/api/push/abone-ol", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sub.toJSON())
+        });
+
+        pushRozetGuncelle(true, "🟢 Arka Plan Aktif");
+        if (kullaniciTetikledi) {
+          await fetch("/api/push/test", { method: "POST" });
+          ustBildirim("Arka Plan Çalışması Aktif!", "Uygulama kapalıyken bile kedi algılandığında bildirim alacaksınız.", "✅", false);
+        }
+      } catch (e) {
+        pushRozetGuncelle(false, "🔔 Arka Plan Aç");
+      }
+    }
+
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault(); pwaPrompt = e;
       document.getElementById("pwaInstallBtn").style.display = "inline-flex";
@@ -372,40 +456,83 @@
       }
     }
 
+    function yerelDurumuYukle() {
+      try {
+        const sonSekme = localStorage.getItem("ake_aktif_sekme");
+        if (sonSekme && document.getElementById("tab-" + sonSekme)) {
+          sekmeAc(sonSekme, false);
+        }
+        const kayitliMan = localStorage.getItem("ake_man_ekle");
+        if (kayitliMan) document.getElementById("inputManEkle").value = kayitliMan;
+        const kayitliSsid = localStorage.getItem("ake_wifi_ssid");
+        if (kayitliSsid) document.getElementById("wSsid").value = kayitliSsid;
+
+        const ham = localStorage.getItem("ake_son_durum");
+        if (ham) {
+          const j = JSON.parse(ham);
+          sonDurum = j;
+          if (typeof j.sonBildirimId === "number") sonBildirimId = j.sonBildirimId;
+          arayuzuCiz(j, true);
+        }
+      } catch (e) {}
+    }
+
     window.addEventListener("DOMContentLoaded", () => {
       if (!isStandalone) {
         document.getElementById("pwaInstallBtn").style.display = "inline-flex";
       }
-      if ("Notification" in window && Notification.permission === "default") {
-        document.addEventListener("click", () => {
-          if (Notification.permission === "default") Notification.requestPermission().catch(() => {});
-        }, { once: true });
-      }
       document.getElementById("wCloud").value = window.location.origin;
+      document.getElementById("inputManEkle").addEventListener("change", (e) => {
+        try { localStorage.setItem("ake_man_ekle", e.target.value); } catch (_) {}
+      });
+      document.getElementById("wSsid").addEventListener("change", (e) => {
+        try { localStorage.setItem("ake_wifi_ssid", e.target.value); } catch (_) {}
+      });
+
+      // Acilista hic sifirlanmadan biraktiginiz son durumu salisesinde ekrana yukle
+      yerelDurumuYukle();
       durumGuncelle();
       setInterval(durumGuncelle, 1200);
       baslatKamera();
+
+      // Arka plandan veya kilit ekranindan geri donuldugunde aninda tazele
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          durumGuncelle();
+          if (kameraYenileFn) kameraYenileFn();
+        }
+      });
     });
 
-    function sekmeAc(ad) {
+    function sekmeAc(ad, kaydet = true) {
+      if (!document.getElementById("tab-" + ad)) ad = "home";
       document.querySelectorAll(".tab-page").forEach(e => e.classList.remove("active"));
       document.querySelectorAll(".nav-btn").forEach(e => e.classList.remove("active"));
       document.getElementById("tab-" + ad).classList.add("active");
       document.getElementById("nav-" + ad).classList.add("active");
+      if (kaydet) {
+        try { localStorage.setItem("ake_aktif_sekme", ad); } catch (e) {}
+      }
     }
 
     function baslatKamera() {
       const a = document.getElementById("camBufA"), b = document.getElementById("camBufB");
-      let f = a, bk = b;
+      let f = a, bk = b, zamanlayici = null;
       function cek() {
+        clearTimeout(zamanlayici);
+        if (document.visibilityState === "hidden") {
+          zamanlayici = setTimeout(cek, 1500);
+          return;
+        }
         bk.onload = () => {
           bk.style.opacity = "1"; f.style.opacity = "0";
           const t = f; f = bk; bk = t;
-          setTimeout(cek, 130);
+          zamanlayici = setTimeout(cek, 130);
         };
-        bk.onerror = () => setTimeout(cek, 800);
+        bk.onerror = () => { zamanlayici = setTimeout(cek, 800); };
         bk.src = "/api/kamera/kare?t=" + Date.now();
       }
+      kameraYenileFn = cek;
       cek();
     }
 
@@ -435,52 +562,64 @@
       window._pt = setTimeout(() => b.classList.remove("show"), 4500);
     }
 
-    async function durumGuncelle() {
-      try {
-        const r = await fetch("/durum");
-        const j = await r.json();
-        sonDurum = j;
+    function arayuzuCiz(j, onbellekten = false) {
+      const bagli = j.wifi && j.wifi.bagli;
+      document.getElementById("connDot").classList.toggle("online", Boolean(bagli));
+      document.getElementById("connText").textContent = bagli
+        ? `Evdeki ESP32 Bağlı (${j.wifi.ssid || 'Online'})`
+        : "Bulut Aktif • Evdeki ESP32 Bekleniyor";
 
-        const bagli = j.wifi && j.wifi.bagli;
-        document.getElementById("connDot").classList.toggle("online", Boolean(bagli));
-        document.getElementById("connText").textContent = bagli
-          ? `Evdeki ESP32 Bağlı (${j.wifi.ssid || 'Online'})`
-          : "Bulut Aktif • Evdeki ESP32 Bekleniyor";
+      if (j.yolo) {
+        document.getElementById("yoloText").textContent = j.yolo.durumMetni;
+        document.getElementById("yoloConf").textContent = j.yolo.kediTespit ? "Canlı" : "AI Aktif";
+        document.getElementById("yoloBar").classList.toggle("detected", Boolean(j.yolo.kediTespit));
+        const yb = document.getElementById("yoloBadge");
+        if (j.yolo.kediTespit) { yb.className = "badge green"; yb.textContent = "🐱 KEDİ"; }
+        else if (j.yolo.kameraBagli) { yb.className = "badge cyan"; yb.textContent = "Uzaktan Canlı"; }
+        else { yb.className = "badge amber"; yb.textContent = "Kamera Bekleniyor"; }
+      }
 
-        if (j.yolo) {
-          document.getElementById("yoloText").textContent = j.yolo.durumMetni;
-          document.getElementById("yoloConf").textContent = j.yolo.kediTespit ? `%${j.yolo.guven}` : "AI Aktif";
-          document.getElementById("yoloBar").classList.toggle("detected", Boolean(j.yolo.kediTespit));
-          const yb = document.getElementById("yoloBadge");
-          if (j.yolo.kediTespit) { yb.className = "badge green"; yb.textContent = `🐱 KEDİ (%${j.yolo.guven})`; }
-          else if (j.yolo.kameraBagli) { yb.className = "badge cyan"; yb.textContent = "Uzaktan Canlı"; }
-          else { yb.className = "badge amber"; yb.textContent = "Kamera Bekleniyor"; }
-        }
+      const gram = Math.max(0, Number(j.gram || 0));
+      const kalan = Math.max(0, 100 - gram);
+      const tamKalan = Math.floor(kalan);
+      document.getElementById("homeGram").textContent = gram.toFixed(1);
+      document.getElementById("homeFoodSub").textContent = `Kalan kapasite: ${kalan.toFixed(1)} g`;
+      document.getElementById("foodGramBig").textContent = gram.toFixed(1);
+      document.getElementById("foodRemaining").textContent = kalan.toFixed(1);
+      document.getElementById("foodProgress").style.width = Math.min(100, gram) + "%";
+      document.getElementById("foodStateText").textContent = j.mama || "";
+      document.getElementById("manCurGram").textContent = gram.toFixed(1);
+      document.getElementById("manMaxAdd").textContent = tamKalan;
+      document.getElementById("manMaxLabel").textContent = tamKalan;
+      document.getElementById("chipMaxAdd").textContent = tamKalan;
 
-        const gram = Math.max(0, Number(j.gram || 0));
-        const kalan = Math.max(0, 100 - gram);
-        const tamKalan = Math.floor(kalan);
-        document.getElementById("homeGram").textContent = gram.toFixed(1);
-        document.getElementById("homeFoodSub").textContent = `Kalan kapasite: ${kalan.toFixed(1)} g`;
-        document.getElementById("foodGramBig").textContent = gram.toFixed(1);
-        document.getElementById("foodRemaining").textContent = kalan.toFixed(1);
-        document.getElementById("foodProgress").style.width = Math.min(100, gram) + "%";
-        document.getElementById("foodStateText").textContent = j.mama || "";
-        document.getElementById("manCurGram").textContent = gram.toFixed(1);
-        document.getElementById("manMaxAdd").textContent = tamKalan;
-        document.getElementById("manMaxLabel").textContent = tamKalan;
-        document.getElementById("chipMaxAdd").textContent = tamKalan;
+      // Mama Modu (Otomatik / Manuel) ve Hedef/Esik ayarlarini da sifirlamadan senkron tut
+      if (typeof j.oto === "boolean") {
+        document.getElementById("btnModeOto").classList.toggle("active", j.oto);
+        document.getElementById("btnModeMan").classList.toggle("active", !j.oto);
+        document.getElementById("panelOtoFood").style.display = j.oto ? "block" : "none";
+        document.getElementById("panelManFood").style.display = j.oto ? "none" : "block";
+      }
+      const inpHedef = document.getElementById("inputOtoHedef");
+      if (j.otoHedef != null && document.activeElement !== inpHedef) {
+        inpHedef.value = j.otoHedef;
+      }
+      const inpEsik = document.getElementById("inputOtoEsik");
+      if (j.esik != null && document.activeElement !== inpEsik) {
+        inpEsik.value = j.esik;
+      }
 
-        document.getElementById("homeWaterVal").textContent = j.ust ? "ÜST Dolu" : (j.alt ? "ALT Düşük!" : "Normal");
-        document.getElementById("sensUstBadge").textContent = j.ust ? "ÜST DOLU" : "AÇIK";
-        document.getElementById("sensAltBadge").textContent = j.alt ? "SU AZ" : "NORMAL";
-        document.getElementById("sensDepoBadge").textContent = j.depoBos ? "DEPO BOŞ!" : "DOLU";
-        document.getElementById("sensPompaBadge").textContent = j.pompa ? "ÇALIŞIYOR" : "KAPALI";
+      document.getElementById("homeWaterVal").textContent = j.ust ? "ÜST Dolu" : (j.alt ? "ALT Düşük!" : "Normal");
+      document.getElementById("sensUstBadge").textContent = j.ust ? "ÜST DOLU" : "AÇIK";
+      document.getElementById("sensAltBadge").textContent = j.alt ? "SU AZ" : "NORMAL";
+      document.getElementById("sensDepoBadge").textContent = j.depoBos ? "DEPO BOŞ!" : "DOLU";
+      document.getElementById("sensPompaBadge").textContent = j.pompa ? "ÇALIŞIYOR" : "KAPALI";
 
-        document.getElementById("homeTemp").textContent = j.sicaklik !== null ? j.sicaklik : "-";
-        document.getElementById("homeHum").textContent = j.nem !== null ? j.nem : "-";
-        document.getElementById("homePres").textContent = j.basinc !== null ? Math.round(j.basinc) : "-";
+      document.getElementById("homeTemp").textContent = j.sicaklik !== null && j.sicaklik !== undefined ? j.sicaklik : "-";
+      document.getElementById("homeHum").textContent = j.nem !== null && j.nem !== undefined ? j.nem : "-";
+      document.getElementById("homePres").textContent = j.basinc !== null && j.basinc !== undefined ? Math.round(j.basinc) : "-";
 
+      if (!onbellekten) {
         const gelenBildirimId = Number(j.sonBildirimId || 0);
         if (sonBildirimId === null) {
           sonBildirimId = gelenBildirimId;
@@ -488,22 +627,33 @@
           if (j.bildirimler && j.bildirimler.length > 0) {
             const sonB = j.bildirimler[0];
             ustBildirim(sonB.baslik, sonB.mesaj, "🐱", false);
-            if ("Notification" in window && Notification.permission === "granted") {
-              try { new Notification(sonB.baslik, { body: sonB.mesaj, icon: "/icon-192.png" }); } catch (e) {}
+            if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
+              try { new Notification(sonB.baslik, { body: sonB.mesaj, icon: "/icon-192.png", tag: "kedi-tespit" }); } catch (e) {}
             }
           }
           sonBildirimId = gelenBildirimId;
         }
-        if (j.bildirimler && j.bildirimler.length > 0) {
-          document.getElementById("notifContainer").innerHTML = j.bildirimler.slice(0, 6).map(b => `
-            <div class="notif-item">
-              <div style="display:flex;justify-content:space-between;font-weight:700;font-size:13px;">
-                <span>${b.baslik}</span><span style="color:var(--muted);font-size:11px;">${b.zaman}</span>
-              </div>
-              <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">${b.mesaj}</div>
+      }
+
+      if (j.bildirimler && j.bildirimler.length > 0) {
+        document.getElementById("notifContainer").innerHTML = j.bildirimler.slice(0, 6).map(b => `
+          <div class="notif-item">
+            <div style="display:flex;justify-content:space-between;font-weight:700;font-size:13px;">
+              <span>${b.baslik}</span><span style="color:var(--muted);font-size:11px;">${b.zaman}</span>
             </div>
-          `).join("");
-        }
+            <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">${b.mesaj}</div>
+          </div>
+        `).join("");
+      }
+    }
+
+    async function durumGuncelle() {
+      try {
+        const r = await fetch("/durum");
+        const j = await r.json();
+        sonDurum = j;
+        arayuzuCiz(j, false);
+        try { localStorage.setItem("ake_son_durum", JSON.stringify(j)); } catch (e) {}
       } catch (e) {}
     }
 

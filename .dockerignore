@@ -2,6 +2,7 @@
 __pycache__
 *.pyc
 tmp_veri
+veri
 .env
 cats.v1i.yolov8
 firmware
