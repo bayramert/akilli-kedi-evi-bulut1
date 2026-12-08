@@ -4,4 +4,5 @@ __pycache__
 tmp_veri
 .env
 cats.v1i.yolov8
+firmware
 simulator-akilli-kulube.html
